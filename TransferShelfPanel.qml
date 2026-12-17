@@ -308,10 +308,18 @@ PanelWindow {
     }
 
     function releaseSearchFocus() {
+        const hadQuery = shelf.searchText.length > 0 || (searchField && searchField.text.length > 0);
         shelf.searchOpen = false;
         shelf.searchActive = false;
-        if (searchField)
+        if (searchField) {
             searchField.setFocus(false);
+            if (searchField.text.length > 0)
+                searchField.text = "";
+        }
+        if (shelf.searchText.length > 0)
+            shelf.searchText = "";
+        if (hadQuery && shelf.panelOpen)
+            shelf.scheduleRefresh();
     }
 
     function openSearch() {
@@ -745,11 +753,18 @@ PanelWindow {
                 shelf.showError("Another image drop is still being saved");
                 return;
             }
+            if (!imageBuffer) {
+                shelf.showError("Dropped image has no data");
+                return;
+            }
             shelf.busyImport = true;
             imageDropProc.pendingPinned = plan.pinned === true;
-            imageDropProc.command = ["dms", "cl", "copy", "-t", plan.mimeType];
+            // Quickshell Process.write() takes a QString, so writing a Uint8Array
+            // would serialize it as comma-separated decimal text. Send base64 via
+            // stdin and decode on the other side to keep raw image bytes intact.
+            imageDropProc.command = ["/bin/sh", "-c", "/usr/bin/base64 -d | /usr/bin/dms cl copy -t \"$1\"", "sh", plan.mimeType];
             imageDropProc.running = true;
-            imageDropProc.write(Logic.toUint8Array(imageBuffer));
+            imageDropProc.write(Logic.bytesToBase64(Logic.toUint8Array(imageBuffer)));
             imageDropProc.stdinEnabled = false;
             return;
         }

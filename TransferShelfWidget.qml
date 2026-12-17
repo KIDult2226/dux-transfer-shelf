@@ -24,6 +24,9 @@ PluginComponent {
         return screens.length > 0 && screens[0].name ? String(screens[0].name) : "default";
     }
 
+    pillIcon: "content_paste"
+    pillActive: root.shelfOpen
+
     pillClickAction: () => {
         if (root.shelfOpen) {
             PluginService.setGlobalVar(root.pluginId, "open", false);
@@ -42,38 +45,6 @@ PluginComponent {
                 return;
             if (varName === "open")
                 root.shelfOpen = PluginService.getGlobalVar(root.pluginId, "open", false) === true;
-        }
-    }
-
-    horizontalBarPill: Component {
-        StyledRect {
-            width: root.widgetThickness
-            height: root.widgetThickness
-            radius: Theme.cornerRadius
-            color: root.shelfOpen ? Theme.primaryContainer : Theme.surfaceContainerHigh
-
-            DIcon {
-                anchors.centerIn: parent
-                name: "content_paste"
-                size: root.iconSize
-                color: root.shelfOpen ? Theme.primary : Theme.surfaceText
-            }
-        }
-    }
-
-    verticalBarPill: Component {
-        StyledRect {
-            width: root.widgetThickness
-            height: root.widgetThickness
-            radius: Theme.cornerRadius
-            color: root.shelfOpen ? Theme.primaryContainer : Theme.surfaceContainerHigh
-
-            DIcon {
-                anchors.centerIn: parent
-                name: "content_paste"
-                size: root.iconSize
-                color: root.shelfOpen ? Theme.primary : Theme.surfaceText
-            }
         }
     }
 }

@@ -13,15 +13,40 @@ Rectangle {
     property bool _hovered: false
     property bool _longReady: false
     property bool _dragTriggered: false
+    property bool _holding: false
+    property real _holdProgress: 0
     property point _pressScene: Qt.point(0, 0)
     property real _thumbEntryId: -1
+    readonly property bool _readyVisual: root._longReady && root.panel && root.panel.dragInProgress === true
 
     width: root.panel ? root.panel.rowWidth : 0
     height: 60
     radius: Theme.cornerRadiusM
-    color: root._hovered ? Theme.chipSurface : "transparent"
-    border.width: root._hovered ? 1 : 0
-    border.color: Theme.outlineMedium
+    color: root._readyVisual
+        ? Theme.withAlpha(Theme.primary, 0.18)
+        : root._holding
+            ? Theme.withAlpha(Theme.primary, 0.16 * root._holdProgress)
+            : root._hovered ? Theme.chipSurface : "transparent"
+    border.width: root._readyVisual ? 2 : (root._holding ? 1 : (root._hovered ? 1 : 0))
+    border.color: root._readyVisual ? Theme.primary : (root._holding ? Theme.withAlpha(Theme.primary, 0.65) : Theme.outlineMedium)
+    scale: root._readyVisual ? 1.035 : (root._holding ? 1 + 0.025 * root._holdProgress : 1)
+
+    Behavior on color {
+        enabled: !Theme.reduceMotion
+        ColorAnimation { duration: 150 }
+    }
+    Behavior on border.width {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 150 }
+    }
+    Behavior on border.color {
+        enabled: !Theme.reduceMotion
+        ColorAnimation { duration: 150 }
+    }
+    Behavior on scale {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+    }
 
     Accessible.name: root.entry ? (root.entry.preview || root.entry.mimeType || I18n.trFor("transferShelf", "Clipboard entry")) : ""
     Accessible.role: Accessible.ListItem
@@ -80,10 +105,16 @@ Rectangle {
             if (active) {
                 root._longReady = false;
                 root._dragTriggered = false;
+                root._holding = true;
+                root._holdProgress = 0;
                 root._pressScene = point.scenePosition;
+                holdProgressAnim.restart();
                 holdTimer.restart();
             } else {
                 holdTimer.stop();
+                holdProgressAnim.stop();
+                root._holding = false;
+                root._holdProgress = 0;
             }
         }
 
@@ -92,9 +123,24 @@ Rectangle {
                 return;
             const dx = point.scenePosition.x - root._pressScene.x;
             const dy = point.scenePosition.y - root._pressScene.y;
-            if (Math.hypot(dx, dy) > 24)
+            if (Math.hypot(dx, dy) > 24) {
                 holdTimer.stop();
+                holdProgressAnim.stop();
+                root._holding = false;
+                root._holdProgress = 0;
+            }
         }
+    }
+
+    NumberAnimation {
+        id: holdProgressAnim
+
+        target: root
+        property: "_holdProgress"
+        from: 0
+        to: 1
+        duration: root.panel ? root.panel.longPressMs : 250
+        easing.type: Easing.OutCubic
     }
 
     Timer {
@@ -109,8 +155,27 @@ Rectangle {
             if (ListView.view && ListView.view.moving)
                 return;
             root._longReady = true;
+            root._holdProgress = 1;
             root._dragTriggered = true;
             root.panel.beginEntryDrag(root.entry);
+        }
+    }
+
+    Rectangle {
+        id: holdProgressBar
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.spacingM
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 3
+        height: 2
+        width: Math.max(0, (root.width - Theme.spacingM * 2) * root._holdProgress)
+        radius: 1
+        visible: root._holding && !root._longReady
+        opacity: visible ? 0.9 : 0
+        color: Theme.primary
+        Behavior on opacity {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 120 }
         }
     }
 

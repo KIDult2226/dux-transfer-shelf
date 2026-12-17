@@ -34,6 +34,11 @@ PanelWindow {
     property int settingWidth: Logic.DEFAULT_WIDTH
     property int settingHeight: Logic.DEFAULT_HEIGHT
     property int settingMargin: Logic.DEFAULT_MARGIN
+    property bool settingEdgeHandleEnabled: true
+    property int settingEdgeHandleWidth: 30
+    property int settingEdgeHandleHeight: 112
+    property color settingEdgeHandleColor: Theme.primary
+    property real settingEdgeHandleOpacity: 0.85
     property bool copyOnly: false
     property int longPressMs: Logic.DEFAULT_LONG_PRESS_MS
     property int dragImageMaxMiB: 16
@@ -53,9 +58,52 @@ PanelWindow {
     property real dragStartY: 0
     property point dragPressScene: Qt.point(0, 0)
 
-    readonly property real handleWidth: 30
-    readonly property real handleHeight: 112
+    property bool handleDragging: false
+    property bool handleDropHover: false
+    property real handleSlide: 0
+    property real handleSwipeProgress: 0
+    property real handleDragStartSceneX: 0
+    property real handleDragInward: 0
+    property real panelReveal: 0
+    property real handleReveal: 0
+    readonly property bool panelExpanded: shelf.panelOpen && !shelf.collapsed
+    readonly property bool handleActive: shelf.settingEdgeHandleEnabled && !shelf.panelExpanded
+    readonly property real handleWidth: Math.max(12, Math.min(64, shelf.settingEdgeHandleWidth))
+    readonly property real handleHeight: Math.max(48, Math.min(260, shelf.settingEdgeHandleHeight))
+    readonly property real handleOpacityValue: Math.max(0.15, Math.min(1, shelf.settingEdgeHandleOpacity))
+    readonly property color handleColor: shelf.settingEdgeHandleColor
+    readonly property color handleForeground: shelf.settingEdgeHandleColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff"
+    readonly property real cardReveal: Math.max(shelf.panelReveal, shelf.handleSwipeProgress)
+    readonly property real handleSwipeThreshold: Logic.edgeHandleSwipeThreshold(shelf.cardW)
+    readonly property real handleSwipeRevealDistance: Math.max(104, Math.min(220, shelf.cardW * 0.4))
+    readonly property real handleFollowLimit: Math.max(96, Math.min(150, shelf.cardW * 0.35))
+    readonly property real handleVisualX: shelf.handleX + (shelf.cardOnLeftHalf ? shelf.handleSlide : -shelf.handleSlide)
+    readonly property real cardShiftX: (1 - shelf.cardReveal) * (shelf.cardOnLeftHalf ? -1 : 1) * Math.min(132, shelf.cardW * 0.42)
+    readonly property real cardVisualScale: (0.94 + 0.06 * shelf.cardReveal) * (shelf.dropHover ? 1.018 : shelf.pinnedDropHover ? 1.01 : 1)
     property bool cardOnLeftHalf: true
+
+    Behavior on panelReveal {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+    }
+    Behavior on handleReveal {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+    }
+    Behavior on handleSlide {
+        enabled: !shelf.handleDragging && !Theme.reduceMotion
+        NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
+    }
+    Behavior on handleSwipeProgress {
+        enabled: !shelf.handleDragging && !Theme.reduceMotion
+        NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
+    }
+    onPanelExpandedChanged: shelf.panelReveal = shelf.panelExpanded ? 1 : 0
+    onHandleActiveChanged: {
+        shelf.handleReveal = shelf.handleActive ? 1 : 0;
+        if (!shelf.handleActive)
+            shelf.cancelHandleSwipe();
+    }
     // Niri edge-gesture hot zones claim touches at the screen edge before
     // layer-shell apps. Read the optional TouchGestureService API: older Dux
     // versions lack edgeZoneWidth, and disabled/unbound edges have no hot zone.
@@ -155,6 +203,13 @@ PanelWindow {
         shelf.settingWidth = Math.max(240, Math.min(900, Number(load("width", Logic.DEFAULT_WIDTH)) || Logic.DEFAULT_WIDTH));
         shelf.settingHeight = Math.max(300, Math.min(1400, Number(load("height", Logic.DEFAULT_HEIGHT)) || Logic.DEFAULT_HEIGHT));
         shelf.settingMargin = Math.max(0, Math.min(96, Number(load("margin", Logic.DEFAULT_MARGIN)) || 0));
+        shelf.settingEdgeHandleEnabled = load("edgeHandleEnabled", true) === true;
+        shelf.settingEdgeHandleWidth = Math.max(12, Math.min(64, Number(load("edgeHandleWidth", 30)) || 30));
+        shelf.settingEdgeHandleHeight = Math.max(48, Math.min(260, Number(load("edgeHandleHeight", 112)) || 112));
+        const edgeOpacity = Number(load("edgeHandleOpacity", 85));
+        shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
+        const edgeColor = load("edgeHandleColor", "");
+        shelf.settingEdgeHandleColor = (typeof edgeColor === "string" && edgeColor.length > 0) ? edgeColor : Theme.primary;
         const lp = Number(load("longPressMs", Logic.DEFAULT_LONG_PRESS_MS));
         shelf.longPressMs = Math.max(150, Math.min(1200, Number.isFinite(lp) ? lp : Logic.DEFAULT_LONG_PRESS_MS));
         shelf.copyOnly = load("copyOnly", false) === true;
@@ -244,6 +299,47 @@ PanelWindow {
         interval: 250
         repeat: false
         onTriggered: ClipboardService.sendPasteKeystroke()
+    }
+
+    Timer {
+        id: springOpenTimer
+        interval: 160
+        repeat: false
+        onTriggered: {
+            if (!shelf.handleDropHover)
+                return;
+            shelf.openShelfFromHandle();
+            shelf.handleDropHover = false;
+        }
+    }
+
+    Timer {
+        id: swipeReleaseTimer
+        interval: 260
+        repeat: false
+        onTriggered: shelf.handleSwipeProgress = 0
+    }
+
+    function openShelfFromHandle() {
+        if (!shelf.daemon)
+            return;
+        shelf.handleDropHover = false;
+        if (shelf.panelOpen && shelf.collapsed) {
+            shelf.daemon.setCollapsed(false);
+            return;
+        }
+        if (typeof shelf.daemon.openShelfOn === "function")
+            shelf.daemon.openShelfOn(shelf.screenName);
+        else
+            shelf.daemon.openShelf();
+    }
+
+    function cancelHandleSwipe() {
+        shelf.handleDragging = false;
+        shelf.handleSlide = 0;
+        shelf.handleDragInward = 0;
+        shelf.handleSwipeProgress = 0;
+        swipeReleaseTimer.stop();
     }
 
     function showError(message) {
@@ -865,7 +961,13 @@ PanelWindow {
             shelf.cancelDrag();
             shelf.dropHover = false;
             shelf.pinnedDropHover = false;
+            shelf.handleDropHover = false;
+            shelf.handleDragging = false;
+            shelf.handleSlide = 0;
+            shelf.handleSwipeProgress = 0;
             shelf.busyImport = false;
+            springOpenTimer.stop();
+            swipeReleaseTimer.stop();
         }
     }
 
@@ -880,6 +982,8 @@ PanelWindow {
         DMSService.addSubscription("clipboard");
         shelf.reloadSettings();
         shelf.updatePositionForGeometry();
+        shelf.panelReveal = shelf.panelExpanded ? 1 : 0;
+        shelf.handleReveal = shelf.handleActive ? 1 : 0;
         Qt.callLater(function () {
             shelf.updatePositionForGeometry();
             if (shelf.panelOpen) {
@@ -934,7 +1038,7 @@ PanelWindow {
 
     // ── Layer-shell surface ─────────────────────────────────────────────────
     screen: shelf.modelData
-    visible: shelf.panelOpen
+    visible: shelf.panelOpen || shelf.settingEdgeHandleEnabled || shelf.panelReveal > 0.01
     color: "transparent"
     anchors {
         top: true
@@ -951,7 +1055,7 @@ PanelWindow {
     // None -> OnDemand does not receive focus until another pointer press.
     WlrLayershell.keyboardFocus: (shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    readonly property bool blurActive: shelf.panelOpen && !shelf.collapsed && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
+    readonly property bool blurActive: shelf.panelOpen && !shelf.collapsed && shelf.cardReveal > 0.05 && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
 
     readonly property bool searchInteractive: shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed
 
@@ -959,17 +1063,17 @@ PanelWindow {
     Region {
         id: inputMaskRegion
         Region {
-            x: shelf.panelOpen && !shelf.collapsed ? shelf.posX : 0
-            y: shelf.panelOpen && !shelf.collapsed ? shelf.posY : 0
-            width: shelf.panelOpen && !shelf.collapsed ? shelf.cardW : 0
-            height: shelf.panelOpen && !shelf.collapsed ? shelf.cardH : 0
+            x: shelf.panelExpanded ? shelf.posX : 0
+            y: shelf.panelExpanded ? shelf.posY : 0
+            width: shelf.panelExpanded ? shelf.cardW : 0
+            height: shelf.panelExpanded ? shelf.cardH : 0
             radius: Theme.cornerRadiusL
         }
         Region {
-            x: shelf.panelOpen && shelf.collapsed ? shelf.handleX : 0
-            y: shelf.panelOpen && shelf.collapsed ? shelf.handleY : 0
-            width: shelf.panelOpen && shelf.collapsed ? shelf.handleWidth : 0
-            height: shelf.panelOpen && shelf.collapsed ? shelf.handleHeight : 0
+            x: shelf.handleActive ? shelf.handleVisualX : 0
+            y: shelf.handleActive ? shelf.handleY : 0
+            width: shelf.handleActive ? shelf.handleWidth : 0
+            height: shelf.handleActive ? shelf.handleHeight : 0
             radius: Theme.cornerRadiusL
         }
     }
@@ -978,8 +1082,8 @@ PanelWindow {
         id: sidebarBlurRegion
         x: shelf.posX
         y: shelf.posY
-        width: shelf.panelOpen && !shelf.collapsed ? shelf.cardW : 0
-        height: shelf.panelOpen && !shelf.collapsed ? shelf.cardH : 0
+        width: shelf.panelExpanded ? shelf.cardW : 0
+        height: shelf.panelExpanded ? shelf.cardH : 0
         radius: Theme.cornerRadiusL
     }
 
@@ -995,32 +1099,178 @@ PanelWindow {
         onClicked: shelf.closeSearch()
     }
 
-    // Collapsed edge handle.
+    // Persistent edge handle: click or swipe inward to summon/expand the shelf.
+    // Its size, colour and opacity are live-adjustable from plugin settings.
     Rectangle {
-        id: collapsedHandle
-        visible: shelf.panelOpen && shelf.collapsed
-        x: shelf.handleX
+        id: edgeHandle
+        visible: shelf.settingEdgeHandleEnabled && shelf.handleReveal > 0.01
+        x: shelf.handleVisualX
         y: shelf.handleY
         width: shelf.handleWidth
         height: shelf.handleHeight
         radius: Theme.cornerRadiusL
-        color: Theme.floatingWindowSurface
-        border.width: 1
-        border.color: Theme.outlineMedium
+        color: Theme.withAlpha(shelf.handleColor, shelf.handleOpacityValue)
+        opacity: shelf.handleReveal * (shelf.handleDragging ? Math.max(0, 1 - 1.35 * shelf.handleSwipeProgress) : 1)
+        border.width: shelf.handleDragging || shelf.handleDropHover || handleHover.hovered ? 2 : 1
+        border.color: Theme.withAlpha(shelf.handleColor, Math.min(1, shelf.handleOpacityValue + 0.18))
+        scale: shelf.handleDragging
+            ? 1.08 - 0.25 * shelf.handleSwipeProgress
+            : (shelf.handleDropHover ? 1.1 : (handleHover.hovered ? 1.04 : 1.0))
+        z: 20
+        Accessible.name: I18n.trFor("transferShelf", "Open Transfer Shelf")
+        Accessible.role: Accessible.Button
+
+        Behavior on scale {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        }
+        Behavior on color {
+            enabled: !Theme.reduceMotion
+            ColorAnimation { duration: 160 }
+        }
+        Behavior on border.color {
+            enabled: !Theme.reduceMotion
+            ColorAnimation { duration: 160 }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 5
+            radius: Theme.cornerRadiusM
+            color: "transparent"
+            border.width: 1
+            border.color: Theme.withAlpha(shelf.handleForeground, 0.16)
+            opacity: 0.9
+        }
 
         DIcon {
+            id: handleIcon
             anchors.centerIn: parent
-            name: shelf.cardOnLeftHalf ? "chevron_right" : "chevron_left"
-            size: 20
-            color: Theme.primary
+            name: shelf.handleDropHover ? "download" : (shelf.cardOnLeftHalf ? "chevron_right" : "chevron_left")
+            size: Math.min(24, Math.max(16, shelf.handleWidth - 10))
+            color: shelf.handleForeground
+            scale: shelf.handleDropHover ? 1.12 : 1
+            Behavior on scale {
+                enabled: !Theme.reduceMotion
+                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
+            transform: Translate { id: handleIconShift; x: 0 }
+        }
+
+        // A gentle nudge toward the screen interior while hovered or pulled.
+        SequentialAnimation {
+            running: (handleHover.hovered || shelf.handleDragging) && !shelf.handleDropHover && !Theme.reduceMotion
+            loops: Animation.Infinite
+            NumberAnimation {
+                target: handleIconShift
+                property: "x"
+                from: 0
+                to: shelf.cardOnLeftHalf ? 3 : -3
+                duration: 520
+                easing.type: Easing.InOutSine
+            }
+            NumberAnimation {
+                target: handleIconShift
+                property: "x"
+                to: 0
+                duration: 520
+                easing.type: Easing.InOutSine
+            }
+        }
+
+        HoverHandler {
+            id: handleHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         }
 
         TapHandler {
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
-            onTapped: {
-                if (shelf.daemon)
-                    shelf.daemon.setCollapsed(false);
+            onTapped: shelf.openShelfFromHandle()
+        }
+
+        PointHandler {
+            id: handleSwipe
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+            property bool interrupted: false
+
+            onActiveChanged: {
+                if (active) {
+                    interrupted = false;
+                    shelf.handleDragging = true;
+                    shelf.handleDragStartSceneX = point.scenePosition.x;
+                    shelf.handleDragInward = 0;
+                    shelf.handleSlide = 0;
+                    shelf.handleSwipeProgress = 0;
+                    swipeReleaseTimer.stop();
+                    return;
+                }
+                if (!shelf.handleDragging)
+                    return;
+                shelf.handleDragging = false;
+                if (interrupted) {
+                    interrupted = false;
+                    shelf.cancelHandleSwipe();
+                    return;
+                }
+                const inward = shelf.handleDragInward;
+                const velocity = point.velocity ? point.velocity.x : 0;
+                const inwardVelocity = shelf.cardOnLeftHalf ? velocity : -velocity;
+                const accepted = inward >= shelf.handleSwipeThreshold
+                    || (inward >= shelf.handleSwipeThreshold * 0.6 && inwardVelocity >= 900);
+                shelf.handleSlide = 0;
+                shelf.handleDragInward = 0;
+                if (accepted) {
+                    shelf.handleSwipeProgress = 1;
+                    shelf.openShelfFromHandle();
+                    swipeReleaseTimer.restart();
+                } else {
+                    shelf.handleSwipeProgress = 0;
+                }
+            }
+
+            onCanceled: {
+                interrupted = true;
+                shelf.cancelHandleSwipe();
+            }
+
+            onPointChanged: {
+                if (!active || !shelf.handleDragging)
+                    return;
+                const dx = point.scenePosition.x - shelf.handleDragStartSceneX;
+                const inward = Math.max(0, shelf.cardOnLeftHalf ? dx : -dx);
+                shelf.handleDragInward = inward;
+                // Track the finger 1:1 across the pull distance; as the shelf
+                // preview takes over the handle drifts in and fades into it.
+                shelf.handleSlide = Math.min(inward, shelf.handleFollowLimit);
+                shelf.handleSwipeProgress = Math.max(0, Math.min(1, inward / shelf.handleSwipeRevealDistance));
+            }
+        }
+
+        // External text/file/image drags over the closed handle spring-open
+        // the shelf; dropping directly on the handle stores immediately.
+        DropArea {
+            id: handleDropArea
+            anchors.fill: parent
+            z: 2
+
+            onEntered: drag => {
+                drag.accept(Qt.CopyAction);
+                shelf.handleDropHover = true;
+                if (!shelf.panelOpen || shelf.collapsed)
+                    springOpenTimer.restart();
+            }
+            onExited: {
+                shelf.handleDropHover = false;
+                springOpenTimer.stop();
+            }
+            onDropped: drop => {
+                shelf.handleDropHover = false;
+                springOpenTimer.stop();
+                drop.accept(Qt.CopyAction);
+                shelf.openShelfFromHandle();
+                shelf.handleDrop(drop, false);
             }
         }
     }
@@ -1028,8 +1278,9 @@ PanelWindow {
     // Expanded sidebar card.
     Rectangle {
         id: card
-        visible: shelf.panelOpen && !shelf.collapsed
-        x: shelf.posX
+        visible: shelf.panelOpen || shelf.panelReveal > 0.01 || shelf.handleSwipeProgress > 0.01
+        enabled: shelf.panelOpen && !shelf.collapsed
+        x: shelf.posX + shelf.cardShiftX
         y: shelf.posY
         width: shelf.cardW
         height: shelf.cardH
@@ -1037,13 +1288,22 @@ PanelWindow {
         color: Theme.floatingWindowSurface
         border.width: 1
         border.color: Theme.outlineMedium
+        opacity: shelf.cardReveal
+        scale: shelf.cardVisualScale
+        transformOrigin: Item.Center
         clip: true
+
+        Behavior on scale {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
+        }
 
         // Whole-sidebar drop target (normal drop; pinned tab is its own zone).
         DropArea {
             id: sidebarDrop
             anchors.fill: parent
             z: 0
+            enabled: shelf.panelOpen && !shelf.collapsed
 
             onEntered: drag => {
                 drag.accept(Qt.CopyAction);
@@ -1239,6 +1499,15 @@ PanelWindow {
                     color: shelf.activeTab === "pinned" ? Theme.selectedContainer : shelf.pinnedDropHover ? Theme.primarySelected : "transparent"
                     border.width: shelf.pinnedDropHover ? 2 : 0
                     border.color: Theme.primary
+                    scale: shelf.pinnedDropHover ? 1.035 : 1
+                    Behavior on color {
+                        enabled: !Theme.reduceMotion
+                        ColorAnimation { duration: 160 }
+                    }
+                    Behavior on scale {
+                        enabled: !Theme.reduceMotion
+                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    }
 
                     StyledText {
                         anchors.centerIn: parent
@@ -1282,6 +1551,10 @@ PanelWindow {
                     height: tabsRow.height
                     radius: Theme.fullRadius(width, height)
                     color: shelf.activeTab === "recents" ? Theme.selectedContainer : "transparent"
+                    Behavior on color {
+                        enabled: !Theme.reduceMotion
+                        ColorAnimation { duration: 160 }
+                    }
 
                     StyledText {
                         anchors.centerIn: parent
@@ -1374,16 +1647,78 @@ PanelWindow {
             }
         }
 
-        // Visual drop highlight (does not take input).
+        // Animated drop response (decorative; does not take input).
         Rectangle {
+            id: dropOverlay
             anchors.fill: parent
             radius: card.radius
-            color: Theme.withAlpha(Theme.primary, 0.1)
-            border.width: 2
-            border.color: Theme.primary
-            visible: shelf.dropHover
             z: 50
             enabled: false
+            visible: opacity > 0.01
+            opacity: (shelf.dropHover || shelf.pinnedDropHover) ? 1 : 0
+            color: shelf.pinnedDropHover ? Theme.withAlpha(Theme.tertiary, 0.16) : Theme.withAlpha(Theme.primary, 0.14)
+            border.width: (shelf.dropHover || shelf.pinnedDropHover) ? 2 : 0
+            border.color: shelf.pinnedDropHover ? Theme.tertiary : Theme.primary
+
+            Behavior on opacity {
+                enabled: !Theme.reduceMotion
+                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            }
+            Behavior on color {
+                enabled: !Theme.reduceMotion
+                ColorAnimation { duration: 160 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 5
+                radius: Math.max(0, card.radius - 5)
+                color: "transparent"
+                border.width: 1
+                border.color: shelf.pinnedDropHover ? Theme.withAlpha(Theme.tertiary, 0.55) : Theme.withAlpha(Theme.primary, 0.45)
+                opacity: 0.7
+            }
+
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Theme.spacingL
+                implicitWidth: dropBadge.implicitWidth + Theme.spacingL
+                height: 38
+                radius: Theme.fullRadius(width, height)
+                color: Theme.floatingWindowSurface
+                border.width: 1
+                border.color: shelf.pinnedDropHover ? Theme.tertiary : Theme.primary
+                scale: (shelf.dropHover || shelf.pinnedDropHover) ? 1 : 0.86
+
+                Behavior on scale {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 180; easing.type: Easing.OutBack }
+                }
+
+                Row {
+                    id: dropBadge
+                    anchors.centerIn: parent
+                    spacing: Theme.spacingS
+
+                    DIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: shelf.pinnedDropHover ? "push_pin" : "download"
+                        size: 18
+                        color: shelf.pinnedDropHover ? Theme.tertiary : Theme.primary
+                    }
+
+                    StyledText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: shelf.pinnedDropHover
+                            ? I18n.trFor("transferShelf", "Release to pin")
+                            : I18n.trFor("transferShelf", "Release to store")
+                        font.pixelSize: Theme.fontSizeSmall
+                        font.weight: Theme.fontWeightMedium
+                        color: Theme.surfaceText
+                    }
+                }
+            }
         }
     }
 

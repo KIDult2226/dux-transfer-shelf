@@ -115,6 +115,15 @@ function edgeHandleX(screenW, handleW, onLeftHalf, gestureEnabled, edgeAction, e
     return Math.max(0, maxX - inset);
 }
 
+// Swipe distance needed to summon/expand the shelf from its edge handle.
+function edgeHandleSwipeThreshold(cardWidth) {
+    var width = Number(cardWidth);
+    if (!Number.isFinite(width) || width <= 0) {
+        return 56;
+    }
+    return Math.max(44, Math.min(96, width * 0.18));
+}
+
 function baseMime(mimeType) {
     return String(mimeType || "").split(";")[0].trim().toLowerCase();
 }

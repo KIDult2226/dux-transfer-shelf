@@ -17,6 +17,7 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "defaultPosition",
     "positionKey",
     "edgeHandleX",
+    "edgeHandleSwipeThreshold",
     "classifyEntry",
     "normalizeEntry",
     "normalizeEntries",
@@ -493,6 +494,13 @@ test("position clamping, normalization and per-screen key", () => {
 
     assert.equal(Logic.positionKey("DP-1"), "position.DP-1");
     assert.equal(Logic.positionKey(""), "position.default");
+});
+
+test("edge handle swipe threshold stays comfortable across shelf widths", () => {
+	assert.equal(Logic.edgeHandleSwipeThreshold(240), 44);
+	assert.equal(Logic.edgeHandleSwipeThreshold(360), 64.8);
+	assert.equal(Logic.edgeHandleSwipeThreshold(640), 96);
+	assert.equal(Logic.edgeHandleSwipeThreshold(0), 56);
 });
 
 test("collapsed handle stays clickable inside bound niri edge gesture zones", () => {

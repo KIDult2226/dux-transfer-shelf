@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Common
+import qs.Widgets
 import qs.DCommon.Widgets
 import qs.Modules.Plugins
 
@@ -9,13 +10,255 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: I18n.trFor("transferShelf", "Transfer Shelf uses the built-in DMS clipboard. Open it with `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut), click the bar pill, or drag by the header.")
+        text: I18n.trFor("transferShelf", "Transfer Shelf uses the built-in DMS clipboard. Open it from the bar pill, the screen-edge swipe handle, or `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut). Drag the header to move it.")
         font.pixelSize: Theme.fontSizeMedium
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
     }
 
+    // ── Live preview ────────────────────────────────────────────────────────
+    Rectangle {
+        id: previewFrame
+        width: parent.width
+        height: 262
+        radius: Theme.cornerRadiusL
+        color: Theme.surfaceContainerLow
+        border.width: 1
+        border.color: Theme.outlineMedium
+        clip: true
+
+        StyledText {
+            id: previewTitle
+            anchors.left: parent.left
+            anchors.leftMargin: Theme.spacingM
+            anchors.top: parent.top
+            anchors.topMargin: Theme.spacingS
+            text: I18n.trFor("transferShelf", "Live preview")
+            font.pixelSize: Theme.fontSizeSmall
+            font.weight: Theme.fontWeightMedium
+            color: Theme.surfaceText
+        }
+
+        Rectangle {
+            id: previewScreen
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: previewTitle.bottom
+            anchors.bottom: previewFooter.top
+            anchors.leftMargin: Theme.spacingM
+            anchors.rightMargin: Theme.spacingM
+            anchors.topMargin: Theme.spacingXS
+            anchors.bottomMargin: Theme.spacingXS
+            radius: Theme.cornerRadiusM
+            color: Theme.surfaceContainer
+            border.width: 1
+            border.color: Theme.outlineMedium
+            clip: true
+
+            readonly property real frameScale: Math.max(0.12, Math.min(
+                0.26,
+                Math.min((width * 0.5) / Math.max(1, widthSlider.value),
+                         (height * 0.84) / Math.max(1, heightSlider.value))))
+
+            // Faint desktop hints behind the preview card.
+            Column {
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacingM
+                anchors.top: parent.top
+                anchors.topMargin: Theme.spacingM
+                spacing: 6
+                opacity: 0.5
+
+                Repeater {
+                    model: 4
+                    delegate: Rectangle {
+                        required property int index
+                        width: 44 + (index % 2) * 22
+                        height: 6
+                        radius: 3
+                        color: Theme.surfaceVariantText
+                        opacity: 0.45
+                    }
+                }
+            }
+
+            // Shelf frame preview.
+            Rectangle {
+                id: previewCard
+                width: Math.max(26, widthSlider.value * previewScreen.frameScale)
+                height: Math.max(34, heightSlider.value * previewScreen.frameScale)
+                x: Math.max(2, previewScreen.width - width - Math.max(2, marginSlider.value * previewScreen.frameScale))
+                y: Math.max(2, (previewScreen.height - height) / 2)
+                radius: Math.max(4, Theme.cornerRadiusM * previewScreen.frameScale * 3)
+                color: Theme.withAlpha(Theme.floatingWindowSurface, 0.96)
+                border.width: 1
+                border.color: Theme.withAlpha(Theme.primary, 0.55)
+
+                Behavior on width {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                Behavior on height {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                Behavior on x {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    x: 4
+                    y: 4
+                    width: Math.max(8, parent.width - 8)
+                    height: 5
+                    radius: 2
+                    color: Theme.withAlpha(Theme.primary, 0.55)
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.topMargin: 13
+                    anchors.leftMargin: 5
+                    anchors.rightMargin: 5
+                    spacing: 4
+
+                    Repeater {
+                        model: 2
+                        delegate: Rectangle {
+                            required property int index
+                            width: parent.width
+                            height: 4
+                            radius: 2
+                            color: Theme.withAlpha(Theme.surfaceText, index === 0 ? 0.35 : 0.18)
+                        }
+                    }
+                }
+            }
+
+            // Edge handle preview (uses live colour, opacity, width and height).
+            Rectangle {
+                id: previewHandle
+                width: Math.max(5, edgeWidthSlider.value * previewScreen.frameScale)
+                height: Math.max(18, edgeHeightSlider.value * previewScreen.frameScale)
+                x: previewScreen.width - width
+                y: Math.max(2, Math.min(previewScreen.height - height - 2, (previewScreen.height - height) / 2 + previewCard.y * 0.18))
+                radius: Math.min(width, height) / 2
+                color: Theme.withAlpha(edgeColorSetting.value, edgeOpacitySlider.value / 100)
+                border.width: 1
+                border.color: Theme.withAlpha(edgeColorSetting.value, Math.min(1, edgeOpacitySlider.value / 100 + 0.2))
+                opacity: edgeHandleEnabledToggle.value ? 1 : 0.22
+                scale: edgeHandleEnabledToggle.value ? 1 : 0.88
+
+                Behavior on width {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                Behavior on height {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                Behavior on color {
+                    enabled: !Theme.reduceMotion
+                    ColorAnimation { duration: 160 }
+                }
+                Behavior on opacity {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 160 }
+                }
+                Behavior on scale {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Math.max(2, parent.width - 4)
+                    height: Math.max(8, parent.height - 8)
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Theme.withAlpha(edgeColorSetting.value.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff", 0.35)
+                    visible: parent.width >= 8
+                }
+            }
+        }
+
+        StyledText {
+            id: previewFooter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Theme.spacingM
+            anchors.rightMargin: Theme.spacingM
+            anchors.bottomMargin: Theme.spacingS
+            height: 30
+            verticalAlignment: Text.AlignVCenter
+            text: I18n.trFor("transferShelf", "Shelf %1 × %2 px · Edge handle %3 × %4 px · Opacity %5%")
+                .arg(widthSlider.value).arg(heightSlider.value)
+                .arg(edgeWidthSlider.value).arg(edgeHeightSlider.value)
+                .arg(edgeOpacitySlider.value)
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceVariantText
+            elide: Text.ElideRight
+        }
+    }
+
+    // ── Edge swipe handle ───────────────────────────────────────────────────
+    ToggleSetting {
+        id: edgeHandleEnabledToggle
+        settingKey: "edgeHandleEnabled"
+        label: I18n.trFor("transferShelf", "Screen-edge swipe handle")
+        description: I18n.trFor("transferShelf", "Keep a handle on the screen edge when the shelf is closed or collapsed. Click it or swipe inward to open the shelf; drag text, files or images onto it to spring-open and store.")
+        defaultValue: true
+    }
+
     SliderSetting {
+        id: edgeWidthSlider
+        settingKey: "edgeHandleWidth"
+        label: I18n.trFor("transferShelf", "Edge handle width")
+        description: I18n.trFor("transferShelf", "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.")
+        defaultValue: 30
+        minimum: 12
+        maximum: 64
+        unit: " px"
+    }
+
+    SliderSetting {
+        id: edgeHeightSlider
+        settingKey: "edgeHandleHeight"
+        label: I18n.trFor("transferShelf", "Edge handle height")
+        description: I18n.trFor("transferShelf", "Logical pixels. Height of the swipe handle along the screen edge.")
+        defaultValue: 112
+        minimum: 48
+        maximum: 260
+        unit: " px"
+    }
+
+    ColorSetting {
+        id: edgeColorSetting
+        settingKey: "edgeHandleColor"
+        label: I18n.trFor("transferShelf", "Edge handle color")
+        description: I18n.trFor("transferShelf", "Fill color of the closed/collapsed edge handle.")
+        defaultValue: Theme.primary
+    }
+
+    SliderSetting {
+        id: edgeOpacitySlider
+        settingKey: "edgeHandleOpacity"
+        label: I18n.trFor("transferShelf", "Edge handle opacity")
+        description: I18n.trFor("transferShelf", "Opacity percentage of the edge handle fill; hover and swipe feedback stay visible.")
+        defaultValue: 85
+        minimum: 15
+        maximum: 100
+        unit: " %"
+    }
+
+    // ── Shelf geometry ──────────────────────────────────────────────────────
+    SliderSetting {
+        id: widthSlider
         settingKey: "width"
         label: I18n.trFor("transferShelf", "Sidebar width")
         description: I18n.trFor("transferShelf", "Logical pixels. Clamped to fit small screens.")
@@ -26,6 +269,7 @@ PluginSettings {
     }
 
     SliderSetting {
+        id: heightSlider
         settingKey: "height"
         label: I18n.trFor("transferShelf", "Sidebar height")
         description: I18n.trFor("transferShelf", "Logical pixels. Clamped to fit small screens.")
@@ -36,6 +280,7 @@ PluginSettings {
     }
 
     SliderSetting {
+        id: marginSlider
         settingKey: "margin"
         label: I18n.trFor("transferShelf", "Screen margin")
         description: I18n.trFor("transferShelf", "Minimum distance from screen edges when clamped or restored.")

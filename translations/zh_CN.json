@@ -166,5 +166,53 @@
   },
   "Pin failed: %1": {
     "Pin failed: %1": "置顶失败：%1"
+  },
+  "Transfer Shelf uses the built-in DMS clipboard. Open it from the bar pill, the screen-edge swipe handle, or `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut). Drag the header to move it.": {
+    "Transfer Shelf uses the built-in DMS clipboard. Open it from the bar pill, the screen-edge swipe handle, or `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut). Drag the header to move it.": "中转站复用 DMS 内置剪贴板。可通过状态栏图标、屏幕侧滑呼出柄或 `dms ipc call transferShelf open|toggle|close`（或绑定合成器快捷键）打开；拖动顶部标题栏可移动位置。"
+  },
+  "Live preview": {
+    "Live preview": "实时预览"
+  },
+  "Shelf %1 × %2 px · Edge handle %3 × %4 px · Opacity %5%": {
+    "Shelf %1 × %2 px · Edge handle %3 × %4 px · Opacity %5%": "中转站 %1 × %2 px · 呼出柄 %3 × %4 px · 不透明度 %5%"
+  },
+  "Screen-edge swipe handle": {
+    "Screen-edge swipe handle": "屏幕侧滑呼出柄"
+  },
+  "Keep a handle on the screen edge when the shelf is closed or collapsed. Click it or swipe inward to open the shelf; drag text, files or images onto it to spring-open and store.": {
+    "Keep a handle on the screen edge when the shelf is closed or collapsed. Click it or swipe inward to open the shelf; drag text, files or images onto it to spring-open and store.": "在中转站关闭或收起时于屏幕边缘保留呼出柄。点击或向内滑动即可呼出；将文字、文件或图片拖到呼出柄上会自动弹出并暂存。"
+  },
+  "Edge handle width": {
+    "Edge handle width": "呼出柄宽度"
+  },
+  "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.": {
+    "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.": "逻辑像素；呼出柄会自动避开已绑定的 niri 边缘手势区域。"
+  },
+  "Edge handle height": {
+    "Edge handle height": "呼出柄高度"
+  },
+  "Logical pixels. Height of the swipe handle along the screen edge.": {
+    "Logical pixels. Height of the swipe handle along the screen edge.": "逻辑像素；呼出柄沿屏幕边缘方向的高度。"
+  },
+  "Edge handle color": {
+    "Edge handle color": "呼出柄颜色"
+  },
+  "Fill color of the closed/collapsed edge handle.": {
+    "Fill color of the closed/collapsed edge handle.": "中转站关闭或收起时呼出柄的填充颜色。"
+  },
+  "Edge handle opacity": {
+    "Edge handle opacity": "呼出柄不透明度"
+  },
+  "Opacity percentage of the edge handle fill; hover and swipe feedback stay visible.": {
+    "Opacity percentage of the edge handle fill; hover and swipe feedback stay visible.": "呼出柄填充的不透明度百分比；悬停和侧滑反馈始终可见。"
+  },
+  "Open Transfer Shelf": {
+    "Open Transfer Shelf": "打开中转站"
+  },
+  "Release to store": {
+    "Release to store": "松开以暂存"
+  },
+  "Release to pin": {
+    "Release to pin": "松开以置顶"
   }
 }

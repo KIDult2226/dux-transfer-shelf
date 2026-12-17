@@ -45,11 +45,16 @@ PluginComponent {
             PluginService.setGlobalVar(root.pluginId, "activeScreen", focusedScreenName());
     }
 
-    function openShelf() {
-        PluginService.setGlobalVar(root.pluginId, "activeScreen", focusedScreenName());
+    function openShelfOn(screenName) {
+        const target = String(screenName || "") || focusedScreenName();
+        PluginService.setGlobalVar(root.pluginId, "activeScreen", target);
         PluginService.setGlobalVar(root.pluginId, "collapsed", false);
         PluginService.setGlobalVar(root.pluginId, "open", true);
         ensureActiveScreen();
+    }
+
+    function openShelf() {
+        root.openShelfOn(focusedScreenName());
     }
 
     function closeShelf() {

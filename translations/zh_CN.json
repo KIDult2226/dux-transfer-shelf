@@ -185,9 +185,6 @@
   "Edge handle width": {
     "Edge handle width": "呼出柄宽度"
   },
-  "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.": {
-    "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.": "逻辑像素；呼出柄会自动避开已绑定的 niri 边缘手势区域。"
-  },
   "Edge handle height": {
     "Edge handle height": "呼出柄高度"
   },
@@ -214,5 +211,11 @@
   },
   "Release to pin": {
     "Release to pin": "松开以置顶"
+  },
+  "margin %1 px": {
+    "margin %1 px": "边距 %1 px"
+  },
+  "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.": {
+    "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.": "逻辑像素；呼出柄贴齐屏幕边缘,悬浮层优先于边缘手势。"
   }
 }

@@ -13,11 +13,29 @@ PluginComponent {
     property bool shelfOpen: false
     property string activeScreen: ""
     property bool shelfCollapsed: false
+    property bool previewActive: false
+    property bool previewOpenedShelf: false
+
+    function syncPreview() {
+        const preview = PluginService.getGlobalVar(root.pluginId, "preview", false) === true;
+        if (preview === root.previewActive)
+            return;
+        root.previewActive = preview;
+        if (preview) {
+            root.previewOpenedShelf = !root.shelfOpen;
+            if (!root.shelfOpen)
+                root.openShelfOn(focusedScreenName());
+        } else if (root.previewOpenedShelf) {
+            root.previewOpenedShelf = false;
+            root.closeShelf();
+        }
+    }
 
     function refreshGlobals() {
         root.shelfOpen = PluginService.getGlobalVar(root.pluginId, "open", false) === true;
         root.activeScreen = String(PluginService.getGlobalVar(root.pluginId, "activeScreen", "") || "");
         root.shelfCollapsed = PluginService.getGlobalVar(root.pluginId, "collapsed", false) === true;
+        root.syncPreview();
     }
 
     Component.onCompleted: root.refreshGlobals()
@@ -131,6 +149,7 @@ PluginComponent {
                 "open": root.shelfOpen,
                 "activeScreen": root.activeScreen,
                 "collapsed": root.shelfCollapsed,
+                "preview": root.previewActive,
                 "screens": (Quickshell.screens || []).map(screen => screen ? screen.name : "")
             });
         }

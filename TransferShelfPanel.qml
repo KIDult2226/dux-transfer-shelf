@@ -53,6 +53,9 @@ PanelWindow {
     property real posX: 0
     property real posY: 0
     property bool posReady: false
+    property real appliedMargin: -1
+    property int appliedLayoutWidth: -1
+    property int appliedLayoutHeight: -1
     property bool dragging: false
     property real dragStartX: 0
     property real dragStartY: 0
@@ -66,8 +69,9 @@ PanelWindow {
     property real handleDragInward: 0
     property real panelReveal: 0
     property real handleReveal: 0
-    readonly property bool panelExpanded: shelf.panelOpen && !shelf.collapsed
-    readonly property bool handleActive: shelf.settingEdgeHandleEnabled && !shelf.panelExpanded
+    readonly property bool previewMode: shelf.daemon ? shelf.daemon.previewActive === true : false
+    readonly property bool panelExpanded: (shelf.panelOpen && !shelf.collapsed) || shelf.previewMode
+    readonly property bool handleActive: shelf.settingEdgeHandleEnabled && (!(shelf.panelOpen && !shelf.collapsed) || shelf.previewMode)
     readonly property real handleWidth: Math.max(12, Math.min(64, shelf.settingEdgeHandleWidth))
     readonly property real handleHeight: Math.max(48, Math.min(260, shelf.settingEdgeHandleHeight))
     readonly property real handleOpacityValue: Math.max(0.15, Math.min(1, shelf.settingEdgeHandleOpacity))
@@ -99,32 +103,20 @@ PanelWindow {
         NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
     }
     onPanelExpandedChanged: shelf.panelReveal = shelf.panelExpanded ? 1 : 0
+    onSettingMarginChanged: shelf.updatePositionForGeometry()
+    onSettingWidthChanged: shelf.updatePositionForGeometry()
+    onSettingHeightChanged: shelf.updatePositionForGeometry()
     onHandleActiveChanged: {
         shelf.handleReveal = shelf.handleActive ? 1 : 0;
         if (!shelf.handleActive)
             shelf.cancelHandleSwipe();
     }
-    // Niri edge-gesture hot zones claim touches at the screen edge before
-    // layer-shell apps. Read the optional TouchGestureService API: older Dux
-    // versions lack edgeZoneWidth, and disabled/unbound edges have no hot zone.
-    readonly property bool touchGestureServiceAvailable: typeof TouchGestureService !== "undefined"
-    readonly property bool touchGesturesEnabled: shelf.touchGestureServiceAvailable && typeof TouchGestureService.enabled === "boolean" && TouchGestureService.enabled === true
-    readonly property string touchEdgeLeft: shelf.touchGestureServiceAvailable && typeof TouchGestureService.edgeLeft === "string" ? TouchGestureService.edgeLeft.trim() : ""
-    readonly property string touchEdgeRight: shelf.touchGestureServiceAvailable && typeof TouchGestureService.edgeRight === "string" ? TouchGestureService.edgeRight.trim() : ""
-    readonly property real touchEdgeZoneWidth: {
-        if (!shelf.touchGestureServiceAvailable || typeof TouchGestureService.edgeZoneWidth !== "number")
-            return 0;
-        const width = Number(TouchGestureService.edgeZoneWidth);
-        return Number.isFinite(width) && width > 0 ? width : 0;
-    }
-    readonly property real handleX: Logic.edgeHandleX(
-        shelf.screenW,
-        shelf.handleWidth,
-        shelf.cardOnLeftHalf,
-        shelf.touchGesturesEnabled,
-        shelf.cardOnLeftHalf ? shelf.touchEdgeLeft : shelf.touchEdgeRight,
-        shelf.touchEdgeZoneWidth
-    )
+    // Some compositors arm touchscreen edge gestures before layer-shell input.
+    // The panel is an Overlay layer and registers its input region for the
+    // handle/card; on patched niri that layer owns edge touches, so the handle
+    // stays flush with the screen edge instead of adding an inset.
+    readonly property real handleX: Logic.edgeHandleX(shelf.screenW, shelf.handleWidth, shelf.cardOnLeftHalf)
+
     readonly property real handleY: {
         const margin = Math.max(0, shelf.settingMargin);
         const center = shelf.posY + shelf.cardH / 2 - shelf.handleHeight / 2;
@@ -244,6 +236,9 @@ PanelWindow {
         shelf.posX = p.x;
         shelf.posY = p.y;
         shelf.posReady = true;
+        shelf.appliedMargin = shelf.settingMargin;
+        shelf.appliedLayoutWidth = shelf.settingWidth;
+        shelf.appliedLayoutHeight = shelf.settingHeight;
         shelf.syncCardSide();
     }
 
@@ -253,15 +248,24 @@ PanelWindow {
         const p = Logic.clampPosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
         shelf.posX = p.x;
         shelf.posY = p.y;
+        shelf.appliedMargin = shelf.settingMargin;
         shelf.syncCardSide();
     }
 
     function updatePositionForGeometry() {
         if (!shelf.hasUsableScreen())
             return;
-        if (!shelf.posReady)
+        const settingsChanged = !shelf.posReady
+            || Math.abs(shelf.appliedMargin - shelf.settingMargin) > 0.001
+            || shelf.appliedLayoutWidth !== shelf.settingWidth
+            || shelf.appliedLayoutHeight !== shelf.settingHeight;
+        if (settingsChanged) {
+            // Re-derive from the saved normalized position so changing the
+            // screen margin or card size never accumulates prior offsets.
             shelf.loadPosition();
-        else if (!shelf.dragging)
+            return;
+        }
+        if (!shelf.dragging)
             shelf.clampCurrentPosition();
     }
 
@@ -269,6 +273,9 @@ PanelWindow {
         if (!shelf.pluginService)
             return;
         const normalized = Logic.normalizePosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
+        shelf.appliedMargin = shelf.settingMargin;
+        shelf.appliedLayoutWidth = shelf.settingWidth;
+        shelf.appliedLayoutHeight = shelf.settingHeight;
         shelf.pluginService.savePluginData(shelf.pluginId, Logic.positionKey(shelf.screenName), normalized);
     }
 
@@ -1063,10 +1070,10 @@ PanelWindow {
     Region {
         id: inputMaskRegion
         Region {
-            x: shelf.panelExpanded ? shelf.posX : 0
-            y: shelf.panelExpanded ? shelf.posY : 0
-            width: shelf.panelExpanded ? shelf.cardW : 0
-            height: shelf.panelExpanded ? shelf.cardH : 0
+            x: shelf.panelExpanded && !shelf.previewMode ? shelf.posX : 0
+            y: shelf.panelExpanded && !shelf.previewMode ? shelf.posY : 0
+            width: shelf.panelExpanded && !shelf.previewMode ? shelf.cardW : 0
+            height: shelf.panelExpanded && !shelf.previewMode ? shelf.cardH : 0
             radius: Theme.cornerRadiusL
         }
         Region {
@@ -1278,8 +1285,8 @@ PanelWindow {
     // Expanded sidebar card.
     Rectangle {
         id: card
-        visible: shelf.panelOpen || shelf.panelReveal > 0.01 || shelf.handleSwipeProgress > 0.01
-        enabled: shelf.panelOpen && !shelf.collapsed
+        visible: shelf.panelExpanded || shelf.panelReveal > 0.01 || shelf.handleSwipeProgress > 0.01
+        enabled: shelf.panelExpanded && !shelf.previewMode
         x: shelf.posX + shelf.cardShiftX
         y: shelf.posY
         width: shelf.cardW
@@ -1297,13 +1304,21 @@ PanelWindow {
             enabled: !Theme.reduceMotion
             NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
         }
+        Behavior on width {
+            enabled: shelf.previewMode && !Theme.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+        Behavior on height {
+            enabled: shelf.previewMode && !Theme.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
 
         // Whole-sidebar drop target (normal drop; pinned tab is its own zone).
         DropArea {
             id: sidebarDrop
             anchors.fill: parent
             z: 0
-            enabled: shelf.panelOpen && !shelf.collapsed
+            enabled: shelf.panelExpanded && !shelf.previewMode
 
             onEntered: drag => {
                 drag.accept(Qt.CopyAction);
@@ -1531,6 +1546,7 @@ PanelWindow {
                         id: pinnedDropArea
                         anchors.fill: parent
                         z: 10
+                        enabled: shelf.panelExpanded && !shelf.previewMode
 
                         onEntered: drag => {
                             drag.accept(Qt.CopyAction);
@@ -1718,6 +1734,33 @@ PanelWindow {
                         color: Theme.surfaceText
                     }
                 }
+            }
+        }
+
+        // Live dimension badge while editing plugin settings.
+        Rectangle {
+            id: sizeBadge
+            visible: shelf.previewMode
+            z: 120
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.spacingM
+            width: sizeBadgeText.implicitWidth + Theme.spacingL
+            height: 30
+            radius: Theme.fullRadius(width, height)
+            color: Theme.withAlpha(Theme.surfaceContainerHighest, 0.96)
+            border.width: 1
+            border.color: Theme.primary
+            enabled: false
+
+            StyledText {
+                id: sizeBadgeText
+                anchors.centerIn: parent
+                text: Math.round(shelf.cardW) + " × " + Math.round(shelf.cardH) + " px"
+                    + (shelf.settingMargin > 0 ? "  ·  " + I18n.trFor("transferShelf", "margin %1 px").arg(Math.round(shelf.settingMargin)) : "")
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Theme.fontWeightMedium
+                color: Theme.surfaceText
             }
         }
     }

@@ -96,23 +96,11 @@ function positionKey(screenName) {
 // logical inset is required beyond the reported width. When the gesture
 // service is unavailable (older Dux), disabled, or the edge has no action,
 // keep the legacy flush-to-edge position.
-function edgeHandleX(screenW, handleW, onLeftHalf, gestureEnabled, edgeAction, edgeZoneWidth) {
-    var sw = Math.max(0, Number(screenW) || 0);
-    var hw = Math.max(0, Number(handleW) || 0);
-    var maxX = Math.max(0, sw - hw);
-    var action = edgeAction === null || edgeAction === undefined ? "" : String(edgeAction).trim();
-    if (!gestureEnabled || action.length === 0) {
-        return onLeftHalf ? 0 : maxX;
-    }
-    var zone = Number(edgeZoneWidth);
-    if (!Number.isFinite(zone) || zone <= 0) {
-        return onLeftHalf ? 0 : maxX;
-    }
-    var inset = Math.round(zone) + 1;
-    if (onLeftHalf) {
-        return Math.max(0, Math.min(maxX, inset));
-    }
-    return Math.max(0, maxX - inset);
+function edgeHandleX(screenW, handleW, onLeftHalf) {
+	var sw = Math.max(0, Number(screenW) || 0);
+	var hw = Math.max(0, Number(handleW) || 0);
+	var maxX = Math.max(0, sw - hw);
+	return onLeftHalf ? 0 : maxX;
 }
 
 // Swipe distance needed to summon/expand the shelf from its edge handle.

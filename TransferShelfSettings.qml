@@ -2,11 +2,44 @@ import QtQuick
 import qs.Common
 import qs.Widgets
 import qs.DCommon.Widgets
+import qs.Services
 import qs.Modules.Plugins
 
 PluginSettings {
     id: root
     pluginId: "transferShelf"
+
+    property var pageHost: null
+    property string previewToken: ""
+    readonly property bool pageIsActive: pageHost ? pageHost["pageActive"] === true : false
+
+    function syncPreview(active) {
+        if (previewToken === "")
+            return;
+        let clients = PluginService.getGlobalVar("transferShelf", "previewClients", []);
+        if (!Array.isArray(clients))
+            clients = [];
+        const index = clients.indexOf(previewToken);
+        if (active && index < 0)
+            clients.push(previewToken);
+        else if (!active && index >= 0)
+            clients.splice(index, 1);
+        else
+            return;
+        PluginService.setGlobalVar("transferShelf", "previewClients", clients);
+        PluginService.setGlobalVar("transferShelf", "preview", clients.length > 0);
+    }
+
+    Component.onCompleted: {
+        previewToken = String(Date.now()) + "-" + String(Math.random()).slice(2, 10);
+        let p = root.parent;
+        while (p && !("pageActive" in p))
+            p = p.parent;
+        pageHost = p;
+        syncPreview(root.pageIsActive);
+    }
+    Component.onDestruction: syncPreview(false)
+    onPageIsActiveChanged: syncPreview(root.pageIsActive)
 
     StyledText {
         width: parent.width
@@ -219,7 +252,7 @@ PluginSettings {
         id: edgeWidthSlider
         settingKey: "edgeHandleWidth"
         label: I18n.trFor("transferShelf", "Edge handle width")
-        description: I18n.trFor("transferShelf", "Logical pixels. The handle automatically avoids bound niri edge-gesture zones.")
+        description: I18n.trFor("transferShelf", "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.")
         defaultValue: 30
         minimum: 12
         maximum: 64

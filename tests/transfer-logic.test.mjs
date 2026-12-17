@@ -496,6 +496,21 @@ test("position clamping, normalization and per-screen key", () => {
     assert.equal(Logic.positionKey(""), "position.default");
 });
 
+test("changing margins re-derives the same normalized shelf position instead of stacking offsets", () => {
+	const screenW = 1280;
+	const screenH = 800;
+	const cardW = 360;
+	const cardH = 600;
+	const saved = { nx: 1, ny: 0.5 };
+	const m16 = Logic.denormalizePosition(saved, cardW, cardH, screenW, screenH, 16);
+	const m32 = Logic.denormalizePosition(saved, cardW, cardH, screenW, screenH, 32);
+	const m16Again = Logic.denormalizePosition(saved, cardW, cardH, screenW, screenH, 16);
+	assert.equal(m16.x, screenW - cardW - 16);
+	assert.equal(m32.x, screenW - cardW - 32);
+	assert.equal(m16Again.x, m16.x);
+	assert.equal(m32.y, m16.y);
+});
+
 test("edge handle swipe threshold stays comfortable across shelf widths", () => {
 	assert.equal(Logic.edgeHandleSwipeThreshold(240), 44);
 	assert.equal(Logic.edgeHandleSwipeThreshold(360), 64.8);
@@ -503,27 +518,11 @@ test("edge handle swipe threshold stays comfortable across shelf widths", () => 
 	assert.equal(Logic.edgeHandleSwipeThreshold(0), 56);
 });
 
-test("collapsed handle stays clickable inside bound niri edge gesture zones", () => {
-    const sw = 1280;
-    const hw = 30;
-
-    // Legacy Dux / older niri (no edgeZoneWidth property) and unbound or disabled edges stay flush.
-    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", undefined), 0);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", undefined), sw - hw);
-    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "", 13), 0);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "", 13), sw - hw);
-    assert.equal(Logic.edgeHandleX(sw, hw, true, false, "focus-column-left", 13), 0);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, false, "focus-column-right", 13), sw - hw);
-    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 0), 0);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 0), sw - hw);
-
-    // Bound zone width is inclusive at the boundary, so inset is width + 1.
-    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 13), 14);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 13), sw - hw - 14);
-    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 48), 49);
-    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 48), sw - hw - 49);
-
-    // Extremely large zones clamp within the screen.
-    assert.equal(Logic.edgeHandleX(60, 30, true, true, "focus-column-left", 48), 30);
-    assert.equal(Logic.edgeHandleX(60, 30, false, true, "focus-column-right", 48), 0);
+test("edge handle stays flush at the screen edge for overlay-owned swipes", () => {
+    assert.equal(Logic.edgeHandleX(1280, 30, true), 0);
+    assert.equal(Logic.edgeHandleX(1280, 30, false), 1250);
+    assert.equal(Logic.edgeHandleX(60, 30, true), 0);
+    assert.equal(Logic.edgeHandleX(60, 30, false), 30);
+    assert.equal(Logic.edgeHandleX(20, 30, true), 0);
+    assert.equal(Logic.edgeHandleX(20, 30, false), 0);
 });

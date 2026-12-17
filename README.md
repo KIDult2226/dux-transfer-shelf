@@ -31,7 +31,7 @@ ln -s /home/kidult226/projects/dux-transfer-shelf ~/.config/dms/plugins/transfer
 
 Then enable **Transfer Shelf** in **Settings → Plugins** (composite plugins are not auto-loaded). Add the bar pill from the DankBar widget picker if desired. The daemon loads the panels; no restart of DMS is required when using the plugin manager, but a shell relogin is the safe fallback after first install.
 
-The plugin reads DMS's existing clipboard settings (you already configured `maxHistory=100`, `maxEntrySize=52428800` = 50 MiB). `maxPinned` remains whatever the DMS clipboard config says (default 25); the backend error is parsed and shown as `Maximum pinned entries reached (N)`.
+The plugin reads DMS's existing clipboard settings (you already configured `maxHistory=100`, `maxEntrySize=52428800` = 50 MiB). `maxPinned` remains whatever the DMS clipboard config says (default 25); the backend error is parsed and shown localized (English/Chinese) as the pinned-entry limit `N`.
 
 ## niri layer rule (blur)
 
@@ -74,10 +74,11 @@ The bar widget pill toggles the same state. The collapsed edge handle expands on
   - files: `text/uri-list`, `x-special/gnome-copied-files` (`copy` only), and `application/vnd.portal.filetransfer` from `clipboard.exportEntryFile`;
   - images: the exported temp file URI payload plus raw `image/<mime>` bytes (ArrayBuffer decoded from `getEntry` base64) while the entry size is ≤ **Raw image drag limit** (default 16 MiB). Larger images drag as files only and report why.
 - **Drop in**: drop onto the sidebar to store; drop onto the **Pinned** tab zone (or while the Pinned tab is active) to store and pin. Accepted: text/plain (+utf8), text/html, text/uri-list/URLs, image/png and other `image/*` via `getDataAsString` / `getDataAsArrayBuffer`.
-  - text/HTML/URI-list without local files → `clipboard.store` (or `clipboard.import` with `pinned:true`);
-  - local file URIs → `clipboard.copyFile` with `cut:false` (copy only), then pin newest if dropped on pinned zone;
-  - raw image → `dms cl copy -t <mime>` with bytes on stdin (quits after the server owns the selection), then pin newest if pinned zone.
-  - 50 MiB guard matches DMS `maxEntrySize`; over-limit payloads show an error and are not stored.
+  - pinned drops (text, HTML, URI-list/local files, raw images) all use the single `clipboard.storePinned` request with `{data: <RFC 4648 standard base64>, mimeType: <original MIME>}`. The backend stores the pinned entry without changing the current system clipboard, returns `{id: positive integer, pinned: true}` (validated before reporting success), returns the same ID for an identical MIME+bytes repeat even when full, and keeps different MIME types distinct. Capacity errors (`maximum pinned entries reached (N)`) and unsupported-backend errors are shown localized; there is no pin-newest fallback.
+  - non-pinned text/HTML/URI-list without local files → `clipboard.store`;
+  - non-pinned local file URIs → `clipboard.copyFile` with `cut:false` (copy only); a dropped local file path is kept as a `text/uri-list` URI (including CRLF separators), not converted into raw image bytes;
+  - non-pinned raw image (no file URI) → `dms cl copy -t <mime>` with the original bytes on stdin (base64-decoded by the pipe, so zero/non-ASCII bytes are preserved);
+  - 50 MiB guard matches DMS `maxEntrySize` (raw bytes; base64 at the limit is larger than 64 MiB; the DMS server's IPC `MaxLineSize` is 96 MiB and `sendRequest` gets a 120 s timeout for the reply); over-limit payloads show an error and are not stored. `Qt.btoa(ArrayBuffer)` is used for base64 when available (its Qt result is an ASCII `ArrayBuffer` of base64 bytes, converted in chunks), with a Node-compatible pure-JS fallback.
 
 ## Keyboard focus choice / Niri trusted input
 
@@ -103,7 +104,7 @@ Built-in DMS clipboard requests only (`DMSService.sendRequest`):
 - `clipboard.getEntry` — on-demand full entry (text/HTML drag, raw image bytes within limit)
 - `clipboard.exportEntryFile` — lazy image thumbnails/drag files/portal key
 - `clipboard.copyEntry`, `clipboard.pinEntry`, `clipboard.unpinEntry`, `clipboard.deleteEntry`
-- `clipboard.store`, `clipboard.import`, `clipboard.copyFile`
+- `clipboard.store`, `clipboard.storePinned`, `clipboard.copyFile`
 - `clipboard.pasteSupported` and `ClipboardService.sendPasteKeystroke()` (`clipboard.sendPaste`)
 
 Images are never bulk-decoded from base64 JSON: thumbnails use `exportEntryFile` temp-file URLs with at most 2 concurrent requests; base64 is decoded only on demand for one dragged image within the raw-size threshold.
@@ -118,7 +119,7 @@ bash tests/lint-qml.sh
 
 The lint script uses the same Quickshell VFS/import paths that DMS uses (`.qmlls.ini` of the local Dux checkout). If the VFS is absent, it warns and falls back to the installed `/usr/share/dux-qt-base/qml` and Qt QML paths. `qmllint` reports one baseline warning for `PanelWindow` ("Type PanelWindow is not creatable") because Quickshell's qmltypes marks the C++ wrapper non-creatable for static tooling; the same pattern is used by in-tree Dux panels and `virtualKeyboard`.
 
-Tests cover manifest/component wiring, absence of legacy clipboard backends, entry normalization, 50 MiB limits, base64/UTF-8 round trips, drag MIME planning (text/html/files/images + raw threshold), URI list/path parsing, drop priority/limits, pinned-limit error parsing, and position clamping/normalization.
+Tests cover manifest/component wiring, absence of legacy clipboard backends, entry normalization, 50 MiB limits, base64/UTF-8 round trips (including Qt.btoa binary semantics and Node parity), drag MIME planning (text/html/files/images + raw threshold), URI list/path parsing, drop priority/limits, unified `storePinned` request building and strict response validation (duplicate IDs, missing pinned/id, pinned-limit and unsupported-backend errors), and position clamping/normalization.
 
 ## Known limits / risks
 
@@ -128,7 +129,7 @@ Tests cover manifest/component wiring, absence of legacy clipboard backends, ent
 - **HTML storage depends on the DMS backend**: the built-in clipboard stores one primary MIME per entry (plus an alternate text MIME for images). `text/html` is shown/dragged when the entry's `mimeType` is `text/html` or its `altMimeType` is `text/html`; when an app offers both `text/plain` and `text/html`, DMS may keep only the preferred plain text.
 - **50 MiB `maxEntrySize`**: DMS enforces this on store/import; the plugin also guards before sending. Text/base64 payloads near the limit are large JSON socket messages and may pause briefly while serializing.
 - **Raw image drag bytes** are decoded synchronously in QML JS on the UI thread for a single image up to the configured limit (default 16 MiB). Raise the limit with care.
-- **Pinned drops on files/images** pin the newest unpinned entry after the copy completes; a concurrent clipboard change at that exact moment could target the wrong newest entry.
-- **`dms cl copy -t <mime>`** is invoked via `Process` with stdin; if the `dms` CLI is unavailable in the shell's `PATH`, raw image drops fail with the process exit error (text/files still use the socket).
+- **Pinned drops** rely on the DMS `clipboard.storePinned` method; older backends without it return an error that is shown to the user (no fallback to pinning the newest unpinned entry).
+- **`dms cl copy -t <mime>`** is used only for non-pinned raw image drops via `Process` with stdin; if the `dms` CLI is unavailable in the shell's `PATH`, those drops fail with the process exit error (text/files/pinned drops use the socket).
 - **Per-screen active window**: only one screen hosts the open shelf at a time (the focused screen when opened); each screen has its own saved normalized position.
 - Not yet validated on a live device/session from this workspace (no DMS restart, no running-session config changes, no device connection were performed here); validation performed: Node tests + `qmllint`.

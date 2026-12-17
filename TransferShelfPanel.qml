@@ -434,9 +434,9 @@ PanelWindow {
             if (response.error) {
                 const limit = Logic.parsePinnedLimitError(response.error);
                 if (limit > 0)
-                    shelf.showError("Maximum pinned entries reached (" + limit + ")");
+                    shelf.showError(I18n.trFor("transferShelf", "Maximum pinned entries reached (%1)").arg(limit));
                 else
-                    shelf.showError("Pin failed: " + response.error);
+                    shelf.showError(I18n.trFor("transferShelf", "Pin failed: %1").arg(response.error));
                 return;
             }
             shelf.showNotice(I18n.trFor("transferShelf", "Pinned"));
@@ -471,33 +471,6 @@ PanelWindow {
             }
             shelf.showNotice(I18n.trFor("transferShelf", "Deleted"));
             shelf.scheduleRefresh();
-        });
-    }
-
-    function pinNewestEntry() {
-        DMSService.sendRequest("clipboard.search", {
-            "pinned": false,
-            "limit": 1
-        }, function (response) {
-            if (response.error)
-                return;
-            const entries = (response.result && response.result.entries) || [];
-            if (entries.length === 0)
-                return;
-            const id = Number(entries[0].id);
-            if (!Number.isFinite(id) || id <= 0)
-                return;
-            DMSService.sendRequest("clipboard.pinEntry", {
-                "id": id
-            }, function (pinResponse) {
-                if (pinResponse.error) {
-                    const limit = Logic.parsePinnedLimitError(pinResponse.error);
-                    shelf.showError(limit > 0 ? "Maximum pinned entries reached (" + limit + ")" : "Pin failed: " + pinResponse.error);
-                } else {
-                    shelf.showNotice(I18n.trFor("transferShelf", "Stored and pinned"));
-                }
-                shelf.scheduleRefresh();
-            });
         });
     }
 
@@ -691,6 +664,41 @@ PanelWindow {
     }
 
     // ── Drop-in ─────────────────────────────────────────────────────────────
+    function storePinnedErrorMessage(outcome) {
+        if (!outcome || outcome.ok)
+            return "";
+        if (outcome.kind === "limit")
+            return I18n.trFor("transferShelf", "Maximum pinned entries reached (%1)").arg(outcome.limit);
+        if (outcome.kind === "unsupported")
+            return I18n.trFor("transferShelf", "Pinned drop is not supported by the clipboard backend: %1").arg(outcome.error);
+        if (outcome.kind === "invalid")
+            return I18n.trFor("transferShelf", "Store and pin failed: invalid backend response");
+        return I18n.trFor("transferShelf", "Store and pin failed: %1").arg(outcome.error || "");
+    }
+
+    function storePinnedDrop(plan, imageBuffer) {
+        const built = Logic.buildStorePinnedRequest(plan, imageBuffer, {
+            "maxEntryBytes": shelf.maxEntryBytes
+        });
+        if (!built.ok) {
+            shelf.showError(I18n.trFor("transferShelf", "Store and pin failed: %1").arg(built.error || "invalid dropped content"));
+            return;
+        }
+        shelf.busyImport = true;
+        // DSocket JSON + DMS server MaxLineSize (96 MiB) fit a 50 MiB entry's
+        // base64 payload; give the large request a bounded wait for its reply.
+        DMSService.sendRequest("clipboard.storePinned", built.request, function (response) {
+            shelf.busyImport = false;
+            const outcome = Logic.parseStorePinnedResponse(response);
+            if (!outcome.ok) {
+                shelf.showError(shelf.storePinnedErrorMessage(outcome));
+                return;
+            }
+            shelf.showNotice(I18n.trFor("transferShelf", "Stored and pinned"));
+            shelf.scheduleRefresh();
+        }, 120000);
+    }
+
     function handleDrop(drop, pinned) {
         if (!drop)
             return;
@@ -768,6 +776,11 @@ PanelWindow {
             return;
         }
 
+        if (plan.pinned) {
+            shelf.storePinnedDrop(plan, plan.kind === "image" ? imageBuffer : null);
+            return;
+        }
+
         if (plan.kind === "image") {
             if (imageDropProc.running) {
                 shelf.showError("Another image drop is still being saved");
@@ -778,13 +791,12 @@ PanelWindow {
                 return;
             }
             shelf.busyImport = true;
-            imageDropProc.pendingPinned = plan.pinned === true;
             // Quickshell Process.write() takes a QString, so writing a Uint8Array
             // would serialize it as comma-separated decimal text. Send base64 via
             // stdin and decode on the other side to keep raw image bytes intact.
             imageDropProc.command = ["/bin/sh", "-c", "/usr/bin/base64 -d | /usr/bin/dms cl copy -t \"$1\"", "sh", plan.mimeType];
             imageDropProc.running = true;
-            imageDropProc.write(Logic.bytesToBase64(Logic.toUint8Array(imageBuffer)));
+            imageDropProc.write(Logic.bytesToBase64(imageBuffer));
             imageDropProc.stdinEnabled = false;
             return;
         }
@@ -801,53 +813,30 @@ PanelWindow {
                     return;
                 }
                 shelf.showNotice(I18n.trFor("transferShelf", "Dropped files copied"));
-                if (plan.pinned)
-                    shelf.pinNewestEntry();
                 shelf.scheduleRefresh();
             });
             return;
         }
 
         // Text, HTML, or a uri-list whose local files are unavailable: store via
-        // the built-in DMS clipboard. Pinned drops use clipboard.import.
+        // the built-in DMS clipboard.
         shelf.busyImport = true;
-        if (plan.pinned) {
-            const entry = {
-                "data": Logic.dropPlanBase64(plan),
-                "mimeType": plan.mimeType,
-                "timestamp": new Date().toISOString(),
-                "pinned": true
-            };
-            DMSService.sendRequest("clipboard.import", {
-                "entries": [entry]
-            }, function (response) {
-                shelf.busyImport = false;
-                if (response.error) {
-                    shelf.showError("Failed to store dropped content: " + response.error);
-                    return;
-                }
-                shelf.showNotice(I18n.trFor("transferShelf", "Dropped content stored and pinned"));
-                shelf.scheduleRefresh();
-            });
-        } else {
-            DMSService.sendRequest("clipboard.store", {
-                "data": plan.text,
-                "mimeType": plan.mimeType
-            }, function (response) {
-                shelf.busyImport = false;
-                if (response.error) {
-                    shelf.showError("Failed to store dropped content: " + response.error);
-                    return;
-                }
-                shelf.showNotice(I18n.trFor("transferShelf", "Dropped content stored"));
-                shelf.scheduleRefresh();
-            });
-        }
+        DMSService.sendRequest("clipboard.store", {
+            "data": plan.text,
+            "mimeType": plan.mimeType
+        }, function (response) {
+            shelf.busyImport = false;
+            if (response.error) {
+                shelf.showError("Failed to store dropped content: " + response.error);
+                return;
+            }
+            shelf.showNotice(I18n.trFor("transferShelf", "Dropped content stored"));
+            shelf.scheduleRefresh();
+        });
     }
 
     Process {
         id: imageDropProc
-        property bool pendingPinned: false
         stdinEnabled: true
 
         onExited: exitCode => {
@@ -858,8 +847,6 @@ PanelWindow {
                 return;
             }
             shelf.showNotice(I18n.trFor("transferShelf", "Dropped image stored"));
-            if (pendingPinned)
-                shelf.pinNewestEntry();
             shelf.scheduleRefresh();
         }
     }

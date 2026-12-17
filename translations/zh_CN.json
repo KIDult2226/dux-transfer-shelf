@@ -151,5 +151,20 @@
   },
   "Dropped image stored": {
     "Dropped image stored": "已暂存拖入的图片"
+  },
+  "Maximum pinned entries reached (%1)": {
+    "Maximum pinned entries reached (%1)": "已达到置顶条目上限（%1）"
+  },
+  "Pinned drop is not supported by the clipboard backend: %1": {
+    "Pinned drop is not supported by the clipboard backend: %1": "当前剪贴板后端不支持暂存并置顶：%1"
+  },
+  "Store and pin failed: %1": {
+    "Store and pin failed: %1": "暂存并置顶失败：%1"
+  },
+  "Store and pin failed: invalid backend response": {
+    "Store and pin failed: invalid backend response": "暂存并置顶失败：后端返回了无效结果"
+  },
+  "Pin failed: %1": {
+    "Pin failed: %1": "置顶失败：%1"
   }
 }

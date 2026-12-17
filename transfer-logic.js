@@ -122,10 +122,12 @@ function baseMime(mimeType) {
 function classifyEntry(mimeType, isImage, altMimeType) {
     var mime = baseMime(mimeType);
     var alt = baseMime(altMimeType);
-    if (isImage === true || mime.indexOf("image/") === 0)
-        return "image";
+    // DMS marks a single local image file URI as IsImage even though its
+    // payload is still text/uri-list; the path stays a file, not raw pixels.
     if (mime === "text/uri-list")
         return "files";
+    if (isImage === true || mime.indexOf("image/") === 0)
+        return "image";
     if (mime === "text/html" || alt === "text/html")
         return "html";
     return "text";
@@ -139,7 +141,8 @@ function normalizeEntry(raw) {
         return null;
     var mimeType = String(raw.mimeType || "text/plain;charset=utf-8");
     var altMimeType = String(raw.altMimeType || "");
-    var isImage = raw.isImage === true || baseMime(mimeType).indexOf("image/") === 0;
+    var mime = baseMime(mimeType);
+    var isImage = mime !== "text/uri-list" && (raw.isImage === true || mime.indexOf("image/") === 0);
     var size = Number(raw.size);
     if (!Number.isFinite(size) || size < 0)
         size = 0;
@@ -288,8 +291,71 @@ function base64ToArrayBuffer(input) {
     return buffer;
 }
 
+function asciiBytesToString(bytes) {
+    if (!bytes || bytes.length === 0)
+        return "";
+    var parts = [];
+    var chunkSize = 32768;
+    for (var off = 0; off < bytes.length; off += chunkSize) {
+        var end = Math.min(off + chunkSize, bytes.length);
+        var chunk = Array.prototype.slice.call(bytes, off, end);
+        parts.push(String.fromCharCode.apply(null, chunk));
+    }
+    return parts.join("");
+}
+
+var QT_BTOA_SUPPORTED = null;
+
+function qtBtoaSupported() {
+    if (QT_BTOA_SUPPORTED !== null)
+        return QT_BTOA_SUPPORTED;
+    QT_BTOA_SUPPORTED = false;
+    if (typeof Qt === "undefined" || !Qt || typeof Qt.btoa !== "function")
+        return false;
+    try {
+        var probe = new Uint8Array([0, 1, 2, 127, 128, 255]);
+        var encoded = Qt.btoa(probe.buffer);
+        var text = typeof encoded === "string" ? encoded : asciiBytesToString(toUint8Array(encoded));
+        QT_BTOA_SUPPORTED = text === "AAECf4D/";
+    } catch (error) {
+        QT_BTOA_SUPPORTED = false;
+    }
+    return QT_BTOA_SUPPORTED;
+}
+
+function qtBytesToBase64(value) {
+    if (!qtBtoaSupported())
+        return null;
+    try {
+        var bytes = toUint8Array(value);
+        var buffer;
+        if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength)
+            buffer = bytes.buffer;
+        else
+            buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        var encoded = Qt.btoa(buffer);
+        if (typeof encoded === "string")
+            return encoded;
+        return asciiBytesToString(toUint8Array(encoded));
+    } catch (error) {
+        return null;
+    }
+}
+
 function bytesToBase64(value) {
     var bytes = toUint8Array(value);
+    if (bytes.length === 0)
+        return "";
+    var fast = qtBytesToBase64(value);
+    if (fast !== null)
+        return fast;
+    return bytesToBase64Js(bytes);
+}
+
+function bytesToBase64Js(value) {
+    var bytes = toUint8Array(value);
+    if (bytes.length === 0)
+        return "";
     var parts = [];
     var chunk = "";
     var i = 0;
@@ -318,27 +384,57 @@ function bytesToBase64(value) {
 
 function utf8Encode(text) {
     var str = String(text === undefined || text === null ? "" : text);
-    var bytes = [];
+    var length = 0;
     for (var i = 0; i < str.length; i++) {
         var code = str.charCodeAt(i);
-        if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+        if (code < 0x80) {
+            length += 1;
+        } else if (code < 0x800) {
+            length += 2;
+        } else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
             var low = str.charCodeAt(i + 1);
             if (low >= 0xDC00 && low <= 0xDFFF) {
-                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                length += 4;
                 i++;
+            } else {
+                length += 3;
             }
-        }
-        if (code < 0x80) {
-            bytes.push(code);
-        } else if (code < 0x800) {
-            bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
-        } else if (code < 0x10000) {
-            bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
         } else {
-            bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+            length += 3;
         }
     }
-    return new Uint8Array(bytes);
+    var out = new Uint8Array(length);
+    var o = 0;
+    for (var j = 0; j < str.length; j++) {
+        var code2 = str.charCodeAt(j);
+        if (code2 >= 0xD800 && code2 <= 0xDBFF && j + 1 < str.length) {
+            var low2 = str.charCodeAt(j + 1);
+            if (low2 >= 0xDC00 && low2 <= 0xDFFF) {
+                code2 = 0x10000 + ((code2 - 0xD800) << 10) + (low2 - 0xDC00);
+                j++;
+            } else {
+                code2 = 0xFFFD;
+            }
+        } else if (code2 >= 0xD800 && code2 <= 0xDFFF) {
+            code2 = 0xFFFD;
+        }
+        if (code2 < 0x80) {
+            out[o++] = code2;
+        } else if (code2 < 0x800) {
+            out[o++] = 0xC0 | (code2 >> 6);
+            out[o++] = 0x80 | (code2 & 0x3F);
+        } else if (code2 < 0x10000) {
+            out[o++] = 0xE0 | (code2 >> 12);
+            out[o++] = 0x80 | ((code2 >> 6) & 0x3F);
+            out[o++] = 0x80 | (code2 & 0x3F);
+        } else {
+            out[o++] = 0xF0 | (code2 >> 18);
+            out[o++] = 0x80 | ((code2 >> 12) & 0x3F);
+            out[o++] = 0x80 | ((code2 >> 6) & 0x3F);
+            out[o++] = 0x80 | (code2 & 0x3F);
+        }
+    }
+    return out;
 }
 
 function utf8Decode(value) {
@@ -584,7 +680,7 @@ function planDrop(input, opts) {
         return {
             ok: true,
             kind: "image",
-            mimeType: String(input.imageMime).toLowerCase(),
+            mimeType: String(input.imageMime),
             byteLength: imageLen,
             pinned: pinned
         };
@@ -627,6 +723,62 @@ function dropPlanBase64(plan) {
     if (!plan || !plan.ok || typeof plan.text !== "string")
         return "";
     return bytesToBase64(utf8Encode(plan.text));
+}
+
+function buildStorePinnedRequest(plan, imageBytes, opts) {
+    opts = opts || {};
+    var maxBytes = opts.maxEntryBytes > 0 ? opts.maxEntryBytes : MAX_ENTRY_BYTES;
+    if (!plan || plan.ok !== true)
+        return { ok: false, error: plan && plan.error ? String(plan.error) : "No dropped content" };
+    var mimeType = String(plan.mimeType || "");
+    if (mimeType.trim().length === 0)
+        return { ok: false, error: "Dropped content has no MIME type" };
+    var bytes;
+    if (plan.kind === "image") {
+        if (!imageBytes)
+            return { ok: false, error: "Dropped image has no data" };
+        bytes = toUint8Array(imageBytes);
+        if (bytes.length === 0)
+            return { ok: false, error: "Dropped image is empty" };
+    } else {
+        bytes = utf8Encode(plan.text === undefined || plan.text === null ? "" : plan.text);
+        if (bytes.length === 0)
+            return { ok: false, error: "Dropped content is empty" };
+    }
+    if (bytes.length > maxBytes)
+        return { ok: false, error: "Dropped content is larger than the " + formatSize(maxBytes) + " limit (" + formatSize(bytes.length) + ")" };
+    return {
+        ok: true,
+        request: {
+            "data": bytesToBase64(bytes),
+            "mimeType": mimeType
+        },
+        byteLength: bytes.length
+    };
+}
+
+function parseStorePinnedResponse(response) {
+    if (!response || typeof response !== "object")
+        return { ok: false, kind: "invalid", error: "No response from the clipboard backend" };
+    var error = response.error;
+    if (error !== undefined && error !== null && error !== "") {
+        var errorText = String(error);
+        var limit = parsePinnedLimitError(errorText);
+        if (limit > 0)
+            return { ok: false, kind: "limit", limit: limit, error: errorText };
+        if (/unknown method|not supported|unsupported|no such method|not implemented/i.test(errorText))
+            return { ok: false, kind: "unsupported", error: errorText };
+        return { ok: false, kind: "error", error: errorText };
+    }
+    var result = response.result;
+    if (!result || typeof result !== "object")
+        return { ok: false, kind: "invalid", error: "Missing result from the clipboard backend" };
+    var id = result.id;
+    if (typeof id !== "number" || !Number.isFinite(id) || Math.floor(id) !== id || id <= 0)
+        return { ok: false, kind: "invalid", error: "Invalid entry id from the clipboard backend" };
+    if (result.pinned !== true)
+        return { ok: false, kind: "invalid", error: "Backend did not confirm the entry as pinned" };
+    return { ok: true, id: id, pinned: true };
 }
 
 function entriesFromClipboardState(state) {

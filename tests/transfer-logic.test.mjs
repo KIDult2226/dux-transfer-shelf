@@ -39,6 +39,8 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "buildImageMimeData",
     "planDrop",
     "dropPlanBase64",
+    "buildStorePinnedRequest",
+    "parseStorePinnedResponse",
     "entriesFromClipboardState"
 ]);
 
@@ -75,6 +77,11 @@ test("normalizeEntry classifies text, html, files and images", () => {
 
     const files = Logic.normalizeEntry({ id: 9, mimeType: "text/uri-list", preview: "[[ file a]]", size: 20 });
     assert.equal(files.kind, "files");
+
+    // DMS sets isImage=true for a single local image file URI; payload is still text/uri-list.
+    const pngUri = Logic.normalizeEntry({ id: 11, mimeType: "text/uri-list", isImage: true, preview: "[[ file a.png 12x34 ]]", size: 20 });
+    assert.equal(pngUri.kind, "files");
+    assert.equal(pngUri.isImage, false);
 
     const image = Logic.normalizeEntry({ id: 10, mimeType: "image/png", isImage: true, preview: "[[ image ]]", size: 1234, pinned: true });
     assert.equal(image.kind, "image");
@@ -115,6 +122,44 @@ test("base64 and UTF-8 round trip including ArrayBuffer and multibyte text", () 
     assert.equal(Logic.bytesToBase64(new Uint8Array([0, 1])), "AAE=");
     assert.equal(Logic.bytesToBase64(new Uint8Array([0, 1, 2, 3])), "AAECAw==");
     assert.throws(() => Logic.base64ToBytes("!!!not-base64"));
+});
+
+test("base64 preserves binary zero/non-ASCII and matches Node for UTF-8 and Qt ArrayBuffer semantics", () => {
+    const binary = Uint8Array.from([0, 0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x80, 0x7f, 0x01]);
+    assert.equal(Logic.bytesToBase64(binary), Buffer.from(binary).toString("base64"));
+    assert.deepEqual([...Logic.base64ToBytes(Logic.bytesToBase64(binary))], [...binary]);
+
+    for (const text of ["中文\0内容", "emoji 👋 与 accents é", "lone\uD800surrogate", "lone\uDC00low"]) {
+        const encoded = Logic.utf8Encode(text);
+        assert.deepEqual([...encoded], [...Buffer.from(text, "utf8")], `UTF-8 parity for ${JSON.stringify(text)}`);
+        assert.equal(Logic.bytesToBase64(encoded), Buffer.from(text, "utf8").toString("base64"));
+    }
+
+    // Subarray views must not include surrounding backing-buffer bytes.
+    const backing = Uint8Array.from([9, 9, 1, 2, 3, 9]);
+    assert.equal(Logic.bytesToBase64(backing.subarray(2, 5)), Buffer.from([1, 2, 3]).toString("base64"));
+    assert.equal(Logic.bytesToBase64(binary.buffer), Buffer.from(binary).toString("base64"));
+
+    // Qt 6.12's Qt.btoa(ArrayBuffer) returns an ArrayBuffer of ASCII base64 bytes.
+    const savedQt = globalThis.Qt;
+    globalThis.Qt = {
+        btoa(input) {
+            const ascii = Buffer.from(Buffer.from(input).toString("base64"), "ascii");
+            return ascii.buffer.slice(ascii.byteOffset, ascii.byteOffset + ascii.byteLength);
+        }
+    };
+    try {
+        const QtLogic = loadQmlJs("transfer-logic.js", ["bytesToBase64"]);
+        assert.equal(QtLogic.bytesToBase64(binary), Buffer.from(binary).toString("base64"));
+        assert.equal(QtLogic.bytesToBase64(backing.subarray(2, 5)), Buffer.from([1, 2, 3]).toString("base64"));
+        assert.equal(QtLogic.bytesToBase64(Logic.utf8Encode("中文👋")), Buffer.from("中文👋", "utf8").toString("base64"));
+        assert.equal(QtLogic.bytesToBase64(new Uint8Array(0)), "");
+    } finally {
+        if (savedQt === undefined)
+            delete globalThis.Qt;
+        else
+            globalThis.Qt = savedQt;
+    }
 });
 
 test("planDrag maps entry kinds to required requests", () => {
@@ -276,6 +321,138 @@ test("pinned limit errors are parsed", () => {
     assert.equal(Logic.parsePinnedLimitError("Maximum pinned entries reached (100)"), 100);
     assert.equal(Logic.parsePinnedLimitError("entry not found"), 0);
     assert.equal(Logic.parsePinnedLimitError(""), 0);
+});
+
+test("buildStorePinnedRequest encodes text, HTML, URI-list and raw image bytes with original MIME", () => {
+    const textPlan = Logic.planDrop({ text: "中文\n内容", pinned: true });
+    const textBuilt = Logic.buildStorePinnedRequest(textPlan);
+    assert.equal(textBuilt.ok, true);
+    assert.equal(textBuilt.request.mimeType, "text/plain;charset=utf-8");
+    assert.equal(textBuilt.request.data, Buffer.from("中文\n内容", "utf8").toString("base64"));
+    assert.equal(Buffer.from(textBuilt.request.data, "base64").toString("utf8"), "中文\n内容");
+
+    // Identical MIME+bytes builds the same request; no client-side id generation.
+    assert.deepEqual(Logic.buildStorePinnedRequest(textPlan).request, textBuilt.request);
+
+    const htmlPlan = Logic.planDrop({ html: "<b>中文</b>\r\n", pinned: true });
+    const htmlBuilt = Logic.buildStorePinnedRequest(htmlPlan);
+    assert.equal(htmlBuilt.request.mimeType, "text/html");
+    assert.equal(Buffer.from(htmlBuilt.request.data, "base64").toString("utf8"), "<b>中文</b>\r\n");
+
+    // A local PNG URI stays text/uri-list with CRLF, not raw image bytes.
+    const uriList = "file:///tmp/a%20b.png\r\nfile:///tmp/%E5%9B%BE.png\r\n";
+    const filePlan = Logic.planDrop({
+        uriList,
+        imageMime: "image/png",
+        imageBytesLength: 9,
+        pinned: true
+    });
+    assert.equal(filePlan.kind, "files");
+    assert.equal(filePlan.mimeType, "text/uri-list");
+    const fileBuilt = Logic.buildStorePinnedRequest(filePlan, null);
+    assert.equal(fileBuilt.ok, true);
+    assert.equal(fileBuilt.request.mimeType, "text/uri-list");
+    assert.equal(Buffer.from(fileBuilt.request.data, "base64").toString("utf8"), uriList);
+
+    const imageBytes = Uint8Array.from([0, 0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x80, 0x01]);
+    const imagePlan = Logic.planDrop({
+        imageMime: "image/png",
+        imageBytesLength: imageBytes.length,
+        pinned: true
+    });
+    const imageBuilt = Logic.buildStorePinnedRequest(imagePlan, imageBytes.buffer);
+    assert.equal(imageBuilt.ok, true);
+    assert.equal(imageBuilt.request.mimeType, "image/png");
+    assert.deepEqual([...Buffer.from(imageBuilt.request.data, "base64")], [...imageBytes]);
+
+    // Same bytes with a different MIME must stay distinguishable.
+    const otherPlan = Logic.planDrop({
+        imageMime: "image/x-custom",
+        imageBytesLength: imageBytes.length,
+        pinned: true
+    });
+    assert.equal(otherPlan.mimeType, "image/x-custom");
+    const otherBuilt = Logic.buildStorePinnedRequest(otherPlan, imageBytes.buffer);
+    assert.equal(otherBuilt.request.data, imageBuilt.request.data);
+    assert.notEqual(otherBuilt.request.mimeType, imageBuilt.request.mimeType);
+
+    const emptyPlan = Logic.planDrop({ imageMime: "image/png", imageBytesLength: 0, pinned: true });
+    assert.equal(emptyPlan.ok, false);
+    assert.equal(Logic.buildStorePinnedRequest(emptyPlan).ok, false);
+    assert.equal(Logic.buildStorePinnedRequest(imagePlan, null).ok, false);
+
+    const maxImage = Logic.planDrop({ imageMime: "image/png", imageBytesLength: Logic.MAX_ENTRY_BYTES, pinned: true });
+    assert.equal(maxImage.ok, true);
+    const base64AtLimit = 4 * Math.ceil(Logic.MAX_ENTRY_BYTES / 3);
+    assert.equal(base64AtLimit, 69905068);
+    assert.equal(base64AtLimit > 64 * 1024 * 1024, true);
+    assert.equal(base64AtLimit < 96 * 1024 * 1024, true);
+    const overImage = Logic.planDrop({ imageMime: "image/png", imageBytesLength: Logic.MAX_ENTRY_BYTES + 1, pinned: true });
+    assert.equal(overImage.ok, false);
+    const smallLimit = Logic.planDrop({ text: "x".repeat(11) }, { maxEntryBytes: 10 });
+    assert.equal(smallLimit.ok, false);
+    const oversizedBuild = Logic.buildStorePinnedRequest({ ok: true, kind: "text", text: "x".repeat(11), mimeType: "text/plain;charset=utf-8" }, null, { maxEntryBytes: 10 });
+    assert.equal(oversizedBuild.ok, false);
+});
+
+test("parseStorePinnedResponse requires pinned true and a positive integer id and classifies failures", () => {
+    const ok = Logic.parseStorePinnedResponse({ result: { id: 42, pinned: true } });
+    assert.deepEqual(ok, { ok: true, id: 42, pinned: true });
+    // Duplicate pin returns the same existing ID (even at capacity); client accepts it.
+    assert.deepEqual(Logic.parseStorePinnedResponse({ result: { id: 42, pinned: true } }), ok);
+    assert.deepEqual(Logic.parseStorePinnedResponse({ error: "", result: { id: 42, pinned: true } }), ok);
+
+    const limit = Logic.parseStorePinnedResponse({ error: "maximum pinned entries reached (100)" });
+    assert.equal(limit.ok, false);
+    assert.equal(limit.kind, "limit");
+    assert.equal(limit.limit, 100);
+    assert.equal(limit.error, "maximum pinned entries reached (100)");
+
+    const unsupported = Logic.parseStorePinnedResponse({ error: "unknown method: clipboard.storePinned" });
+    assert.equal(unsupported.ok, false);
+    assert.equal(unsupported.kind, "unsupported");
+    assert.equal(unsupported.error, "unknown method: clipboard.storePinned");
+    assert.equal(Logic.parseStorePinnedResponse({ error: "clipboard.storePinned is not supported" }).kind, "unsupported");
+
+    const backend = Logic.parseStorePinnedResponse({ error: "database not available" });
+    assert.equal(backend.ok, false);
+    assert.equal(backend.kind, "error");
+    assert.equal(backend.error, "database not available");
+
+    for (const response of [
+        null,
+        { error: "" },
+        { result: null },
+        { result: {} },
+        { result: { id: 42 } },
+        { result: { id: 42, pinned: false } },
+        { result: { id: 0, pinned: true } },
+        { result: { id: -1, pinned: true } },
+        { result: { id: 1.5, pinned: true } },
+        { result: { id: "42", pinned: true } }
+    ]) {
+        const parsed = Logic.parseStorePinnedResponse(response);
+        assert.equal(parsed.ok, false, JSON.stringify(response));
+        assert.equal(parsed.kind, "invalid", JSON.stringify(response));
+    }
+});
+
+test("pinned drop feedback messages have Chinese translations and unified path has no legacy pinning", () => {
+    const zh = JSON.parse(fs.readFileSync(path.join(repoRoot, "translations/zh_CN.json"), "utf8"));
+    for (const key of [
+        "Stored and pinned",
+        "Maximum pinned entries reached (%1)",
+        "Pinned drop is not supported by the clipboard backend: %1",
+        "Store and pin failed: %1",
+        "Store and pin failed: invalid backend response",
+        "Pin failed: %1"
+    ]) {
+        assert.ok(zh[key] && typeof zh[key][key] === "string" && zh[key][key].length > 0, `missing zh translation for ${key}`);
+    }
+    const panel = fs.readFileSync(path.join(repoRoot, "TransferShelfPanel.qml"), "utf8");
+    assert.equal(panel.includes("pinNewestEntry"), false);
+    assert.equal(panel.includes("clipboard.import"), false);
+    assert.ok(panel.includes("clipboard.storePinned"));
 });
 
 test("position clamping, normalization and per-screen key", () => {

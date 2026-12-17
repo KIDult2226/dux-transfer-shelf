@@ -217,5 +217,29 @@
   },
   "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.": {
     "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.": "逻辑像素；呼出柄贴齐屏幕边缘,悬浮层优先于边缘手势。"
+  },
+  "Drop here": {
+    "Drop here": "拖到这里"
+  },
+  "Handle edge offset": {
+    "Handle edge offset": "呼出柄距边缘偏移"
+  },
+  "Distance from the physical screen edge in logical pixels. 0 keeps the handle flush at the edge; the overlay layer takes priority over edge swipes.": {
+    "Distance from the physical screen edge in logical pixels. 0 keeps the handle flush at the edge; the overlay layer takes priority over edge swipes.": "距屏幕物理边缘的逻辑像素；0 为紧贴屏幕边缘，浮层输入区域优先于边缘手势。"
+  },
+  "Handle thickness (width)": {
+    "Handle thickness (width)": "呼出柄宽度（贴边厚度）"
+  },
+  "Logical pixels across the screen edge. The overlay layer takes priority over compositor edge gestures.": {
+    "Logical pixels across the screen edge. The overlay layer takes priority over compositor edge gestures.": "垂直于屏幕边缘方向的逻辑像素；浮层输入区域优先于合成器边缘手势。"
+  },
+  "Handle length (height)": {
+    "Handle length (height)": "呼出柄长度（沿边高度）"
+  },
+  "Logical pixels along the screen edge.": {
+    "Logical pixels along the screen edge.": "沿屏幕边缘方向的逻辑像素。"
+  },
+  "Shelf %1 × %2 px · Handle W%3 L%4 · Edge offset %5 px · Opacity %6%": {
+    "Shelf %1 × %2 px · Handle W%3 L%4 · Edge offset %5 px · Opacity %6%": "中转站 %1 × %2 px · 呼出柄 宽%3 长%4 · 距边缘 %5 px · 不透明度 %6%"
   }
 }

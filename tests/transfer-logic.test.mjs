@@ -518,11 +518,15 @@ test("edge handle swipe threshold stays comfortable across shelf widths", () => 
 	assert.equal(Logic.edgeHandleSwipeThreshold(0), 56);
 });
 
-test("edge handle stays flush at the screen edge for overlay-owned swipes", () => {
+test("edge handle stays flush by default and supports a bounded edge offset", () => {
     assert.equal(Logic.edgeHandleX(1280, 30, true), 0);
     assert.equal(Logic.edgeHandleX(1280, 30, false), 1250);
-    assert.equal(Logic.edgeHandleX(60, 30, true), 0);
-    assert.equal(Logic.edgeHandleX(60, 30, false), 30);
+    assert.equal(Logic.edgeHandleX(1280, 30, true, 0), 0);
+    assert.equal(Logic.edgeHandleX(1280, 30, false, 0), 1250);
+    assert.equal(Logic.edgeHandleX(1280, 30, true, 12), 12);
+    assert.equal(Logic.edgeHandleX(1280, 30, false, 12), 1238);
+    assert.equal(Logic.edgeHandleX(60, 30, true, 48), 30);
+    assert.equal(Logic.edgeHandleX(60, 30, false, 48), 0);
     assert.equal(Logic.edgeHandleX(20, 30, true), 0);
     assert.equal(Logic.edgeHandleX(20, 30, false), 0);
 });

@@ -37,6 +37,7 @@ PanelWindow {
     property bool settingEdgeHandleEnabled: true
     property int settingEdgeHandleWidth: 30
     property int settingEdgeHandleHeight: 112
+    property int settingEdgeHandleOffset: 0
     property color settingEdgeHandleColor: Theme.primary
     property real settingEdgeHandleOpacity: 0.85
     property bool copyOnly: false
@@ -71,24 +72,37 @@ PanelWindow {
     property real handleReveal: 0
     readonly property bool previewMode: shelf.daemon ? shelf.daemon.previewActive === true : false
     readonly property bool panelExpanded: (shelf.panelOpen && !shelf.collapsed) || shelf.previewMode
-    readonly property bool handleActive: shelf.settingEdgeHandleEnabled && (!(shelf.panelOpen && !shelf.collapsed) || shelf.previewMode)
+    readonly property bool externalDragActive: shelf.daemon ? (shelf.daemon.externalDragActive === true && (String(shelf.daemon.activeScreen || "") === "" || String(shelf.daemon.activeScreen || "") === shelf.screenName)) : false
+    readonly property bool externalDragPeekActive: shelf.externalDragActive && !shelf.panelExpanded && !shelf.previewMode
+    property bool peekExpandedByDrag: false
+    property real peekReveal: 0
+    readonly property real peekWidth: Math.round(Math.max(88, Math.min(156, shelf.cardW * 0.42)))
+    readonly property real peekX: shelf.cardOnLeftHalf ? -shelf.cardW + shelf.peekWidth : shelf.screenW - shelf.peekWidth
+    readonly property real handleActive: shelf.settingEdgeHandleEnabled && (!(shelf.panelOpen && !shelf.collapsed) || shelf.previewMode) && !shelf.externalDragActive
     readonly property real handleWidth: Math.max(12, Math.min(64, shelf.settingEdgeHandleWidth))
-    readonly property real handleHeight: Math.max(48, Math.min(260, shelf.settingEdgeHandleHeight))
+    readonly property real handleHeight: Math.max(48, Math.min(320, shelf.settingEdgeHandleHeight))
     readonly property real handleOpacityValue: Math.max(0.15, Math.min(1, shelf.settingEdgeHandleOpacity))
     readonly property color handleColor: shelf.settingEdgeHandleColor
     readonly property color handleForeground: shelf.settingEdgeHandleColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff"
     readonly property real cardReveal: Math.max(shelf.panelReveal, shelf.handleSwipeProgress)
+    readonly property real visualReveal: Math.max(shelf.cardReveal, shelf.peekReveal)
     readonly property real handleSwipeThreshold: Logic.edgeHandleSwipeThreshold(shelf.cardW)
     readonly property real handleSwipeRevealDistance: Math.max(104, Math.min(220, shelf.cardW * 0.4))
     readonly property real handleFollowLimit: Math.max(96, Math.min(150, shelf.cardW * 0.35))
     readonly property real handleVisualX: shelf.handleX + (shelf.cardOnLeftHalf ? shelf.handleSlide : -shelf.handleSlide)
     readonly property real cardShiftX: (1 - shelf.cardReveal) * (shelf.cardOnLeftHalf ? -1 : 1) * Math.min(132, shelf.cardW * 0.42)
-    readonly property real cardVisualScale: (0.94 + 0.06 * shelf.cardReveal) * (shelf.dropHover ? 1.018 : shelf.pinnedDropHover ? 1.01 : 1)
+    readonly property real expandedX: shelf.posX + shelf.cardShiftX
+    readonly property real cardVisualX: shelf.expandedX * (1 - shelf.peekReveal) + shelf.peekX * shelf.peekReveal
+    readonly property real cardVisualScale: (0.94 + 0.06 * shelf.visualReveal) * (shelf.dropHover ? 1.018 : shelf.pinnedDropHover ? 1.01 : 1)
     property bool cardOnLeftHalf: true
 
     Behavior on panelReveal {
         enabled: !Theme.reduceMotion
         NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+    }
+    Behavior on peekReveal {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
     }
     Behavior on handleReveal {
         enabled: !Theme.reduceMotion
@@ -103,6 +117,17 @@ PanelWindow {
         NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
     }
     onPanelExpandedChanged: shelf.panelReveal = shelf.panelExpanded ? 1 : 0
+    onExternalDragPeekActiveChanged: shelf.peekReveal = shelf.externalDragPeekActive ? 1 : 0
+    onExternalDragActiveChanged: {
+        if (!shelf.externalDragActive) {
+            peekCollapseTimer.stop();
+            if (shelf.peekExpandedByDrag) {
+                shelf.peekExpandedByDrag = false;
+                if (shelf.panelOpen && shelf.daemon)
+                    shelf.daemon.closeShelf();
+            }
+        }
+    }
     onSettingMarginChanged: shelf.updatePositionForGeometry()
     onSettingWidthChanged: shelf.updatePositionForGeometry()
     onSettingHeightChanged: shelf.updatePositionForGeometry()
@@ -115,7 +140,7 @@ PanelWindow {
     // The panel is an Overlay layer and registers its input region for the
     // handle/card; on patched niri that layer owns edge touches, so the handle
     // stays flush with the screen edge instead of adding an inset.
-    readonly property real handleX: Logic.edgeHandleX(shelf.screenW, shelf.handleWidth, shelf.cardOnLeftHalf)
+    readonly property real handleX: Logic.edgeHandleX(shelf.screenW, shelf.handleWidth, shelf.cardOnLeftHalf, shelf.settingEdgeHandleOffset)
 
     readonly property real handleY: {
         const margin = Math.max(0, shelf.settingMargin);
@@ -197,7 +222,8 @@ PanelWindow {
         shelf.settingMargin = Math.max(0, Math.min(96, Number(load("margin", Logic.DEFAULT_MARGIN)) || 0));
         shelf.settingEdgeHandleEnabled = load("edgeHandleEnabled", true) === true;
         shelf.settingEdgeHandleWidth = Math.max(12, Math.min(64, Number(load("edgeHandleWidth", 30)) || 30));
-        shelf.settingEdgeHandleHeight = Math.max(48, Math.min(260, Number(load("edgeHandleHeight", 112)) || 112));
+        shelf.settingEdgeHandleHeight = Math.max(48, Math.min(320, Number(load("edgeHandleHeight", 112)) || 112));
+        shelf.settingEdgeHandleOffset = Math.max(0, Math.min(64, Number(load("edgeHandleOffset", 0)) || 0));
         const edgeOpacity = Number(load("edgeHandleOpacity", 85));
         shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
         const edgeColor = load("edgeHandleColor", "");
@@ -327,6 +353,19 @@ PanelWindow {
         onTriggered: shelf.handleSwipeProgress = 0
     }
 
+    Timer {
+        id: peekCollapseTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (!shelf.externalDragActive || !shelf.peekExpandedByDrag)
+                return;
+            if (peekDropArea.containsDrag || shelf.dropHover || shelf.pinnedDropHover)
+                return;
+            shelf.collapsePeekForDrag();
+        }
+    }
+
     function openShelfFromHandle() {
         if (!shelf.daemon)
             return;
@@ -347,6 +386,30 @@ PanelWindow {
         shelf.handleDragInward = 0;
         shelf.handleSwipeProgress = 0;
         swipeReleaseTimer.stop();
+    }
+
+    function expandPeekForDrag() {
+        if (!shelf.externalDragActive || shelf.previewMode)
+            return;
+        if (!shelf.panelExpanded) {
+            shelf.peekExpandedByDrag = true;
+            if (shelf.daemon)
+                shelf.daemon.openShelfOn(shelf.screenName);
+        }
+    }
+
+    function schedulePeekCollapse() {
+        if (!shelf.peekExpandedByDrag)
+            return;
+        peekCollapseTimer.restart();
+    }
+
+    function collapsePeekForDrag() {
+        if (!shelf.peekExpandedByDrag)
+            return;
+        shelf.peekExpandedByDrag = false;
+        if (shelf.panelOpen && shelf.daemon)
+            shelf.daemon.closeShelf();
     }
 
     function showError(message) {
@@ -966,6 +1029,7 @@ PanelWindow {
         } else {
             shelf.releaseSearchFocus();
             shelf.cancelDrag();
+            shelf.peekExpandedByDrag = false;
             shelf.dropHover = false;
             shelf.pinnedDropHover = false;
             shelf.handleDropHover = false;
@@ -991,6 +1055,7 @@ PanelWindow {
         shelf.updatePositionForGeometry();
         shelf.panelReveal = shelf.panelExpanded ? 1 : 0;
         shelf.handleReveal = shelf.handleActive ? 1 : 0;
+        shelf.peekReveal = shelf.externalDragPeekActive ? 1 : 0;
         Qt.callLater(function () {
             shelf.updatePositionForGeometry();
             if (shelf.panelOpen) {
@@ -1045,7 +1110,7 @@ PanelWindow {
 
     // ── Layer-shell surface ─────────────────────────────────────────────────
     screen: shelf.modelData
-    visible: shelf.panelOpen || shelf.settingEdgeHandleEnabled || shelf.panelReveal > 0.01
+    visible: shelf.panelOpen || shelf.settingEdgeHandleEnabled || shelf.panelReveal > 0.01 || shelf.externalDragActive || shelf.peekReveal > 0.01
     color: "transparent"
     anchors {
         top: true
@@ -1062,7 +1127,7 @@ PanelWindow {
     // None -> OnDemand does not receive focus until another pointer press.
     WlrLayershell.keyboardFocus: (shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    readonly property bool blurActive: shelf.panelOpen && !shelf.collapsed && shelf.cardReveal > 0.05 && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
+    readonly property bool blurActive: (shelf.panelExpanded || shelf.externalDragPeekActive) && shelf.visualReveal > 0.05 && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
 
     readonly property bool searchInteractive: shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed
 
@@ -1083,14 +1148,21 @@ PanelWindow {
             height: shelf.handleActive ? shelf.handleHeight : 0
             radius: Theme.cornerRadiusL
         }
+        Region {
+            x: shelf.cardOnLeftHalf ? 0 : shelf.screenW - shelf.peekWidth
+            y: shelf.posY
+            width: (shelf.externalDragActive && !shelf.previewMode && (shelf.externalDragPeekActive || shelf.peekExpandedByDrag)) ? shelf.peekWidth : 0
+            height: (shelf.externalDragActive && !shelf.previewMode && (shelf.externalDragPeekActive || shelf.peekExpandedByDrag)) ? shelf.cardH : 0
+            radius: Theme.cornerRadiusL
+        }
     }
 
     Region {
         id: sidebarBlurRegion
-        x: shelf.posX
+        x: shelf.cardVisualX
         y: shelf.posY
-        width: shelf.panelExpanded ? shelf.cardW : 0
-        height: shelf.panelExpanded ? shelf.cardH : 0
+        width: (shelf.panelExpanded || shelf.externalDragPeekActive) ? shelf.cardW : 0
+        height: (shelf.panelExpanded || shelf.externalDragPeekActive) ? shelf.cardH : 0
         radius: Theme.cornerRadiusL
     }
 
@@ -1282,12 +1354,45 @@ PanelWindow {
         }
     }
 
+    // External-drag edge peek target: visible while a drag from a cooperating
+    // app (Dux Files) is active. Entering it expands the full shelf; leaving
+    // collapses back to the peek strip.
+    DropArea {
+        id: peekDropArea
+        x: shelf.cardOnLeftHalf ? 0 : shelf.screenW - shelf.peekWidth
+        y: shelf.posY
+        width: shelf.externalDragActive && !shelf.previewMode && (shelf.externalDragPeekActive || shelf.peekExpandedByDrag) ? shelf.peekWidth : 0
+        height: shelf.externalDragActive && !shelf.previewMode && (shelf.externalDragPeekActive || shelf.peekExpandedByDrag) ? shelf.cardH : 0
+        enabled: width > 0 && height > 0
+
+        onEntered: drag => {
+            drag.accept(Qt.CopyAction);
+            shelf.expandPeekForDrag();
+        }
+        onPositionChanged: drag => {
+            drag.accept(Qt.CopyAction);
+            if (!shelf.panelExpanded)
+                shelf.expandPeekForDrag();
+        }
+        onExited: {
+            if (shelf.peekExpandedByDrag)
+                shelf.schedulePeekCollapse();
+        }
+        onDropped: drop => {
+            drop.accept(Qt.CopyAction);
+            shelf.peekExpandedByDrag = false;
+            if (shelf.daemon && !shelf.panelOpen)
+                shelf.daemon.openShelfOn(shelf.screenName);
+            shelf.handleDrop(drop, false);
+        }
+    }
+
     // Expanded sidebar card.
     Rectangle {
         id: card
-        visible: shelf.panelExpanded || shelf.panelReveal > 0.01 || shelf.handleSwipeProgress > 0.01
-        enabled: shelf.panelExpanded && !shelf.previewMode
-        x: shelf.posX + shelf.cardShiftX
+        visible: shelf.panelExpanded || shelf.visualReveal > 0.01 || shelf.handleSwipeProgress > 0.01
+        enabled: (shelf.panelExpanded && !shelf.previewMode) || shelf.peekExpandedByDrag
+        x: shelf.cardVisualX
         y: shelf.posY
         width: shelf.cardW
         height: shelf.cardH
@@ -1295,7 +1400,7 @@ PanelWindow {
         color: Theme.floatingWindowSurface
         border.width: 1
         border.color: Theme.outlineMedium
-        opacity: shelf.cardReveal
+        opacity: shelf.visualReveal
         scale: shelf.cardVisualScale
         transformOrigin: Item.Center
         clip: true
@@ -1324,9 +1429,14 @@ PanelWindow {
                 drag.accept(Qt.CopyAction);
                 shelf.dropHover = true;
             }
-            onExited: shelf.dropHover = false
+            onExited: {
+                shelf.dropHover = false;
+                if (shelf.peekExpandedByDrag)
+                    shelf.schedulePeekCollapse();
+            }
             onDropped: drop => {
                 shelf.dropHover = false;
+                shelf.peekExpandedByDrag = false;
                 drop.accept(Qt.CopyAction);
                 shelf.handleDrop(drop, shelf.activeTab === "pinned");
             }
@@ -1552,9 +1662,14 @@ PanelWindow {
                             drag.accept(Qt.CopyAction);
                             shelf.pinnedDropHover = true;
                         }
-                        onExited: shelf.pinnedDropHover = false
+                        onExited: {
+                            shelf.pinnedDropHover = false;
+                            if (shelf.peekExpandedByDrag)
+                                shelf.schedulePeekCollapse();
+                        }
                         onDropped: drop => {
                             shelf.pinnedDropHover = false;
+                            shelf.peekExpandedByDrag = false;
                             drop.accept(Qt.CopyAction);
                             shelf.handleDrop(drop, true);
                         }
@@ -1733,6 +1848,75 @@ PanelWindow {
                         font.weight: Theme.fontWeightMedium
                         color: Theme.surfaceText
                     }
+                }
+            }
+        }
+
+        // Half-hidden shelf peek shown during an external drag. The visible
+        // strip is the side that touches the screen edge; entering it expands
+        // the full card above.
+        Rectangle {
+            id: peekOverlay
+            visible: shelf.peekReveal > 0.05 && !shelf.panelExpanded
+            opacity: shelf.peekReveal
+            z: 80
+            x: shelf.cardOnLeftHalf ? parent.width - shelf.peekWidth : 0
+            y: 0
+            width: shelf.peekWidth
+            height: parent.height
+            radius: Theme.cornerRadiusL
+            color: Theme.withAlpha(Theme.floatingWindowSurface, peekDropArea.containsDrag ? 0.97 : 0.90)
+            border.width: peekDropArea.containsDrag ? 2 : 1
+            border.color: Theme.withAlpha(Theme.primary, peekDropArea.containsDrag ? 0.95 : 0.62)
+            enabled: false
+
+            Behavior on color {
+                enabled: !Theme.reduceMotion
+                ColorAnimation { duration: 150 }
+            }
+            Behavior on border.color {
+                enabled: !Theme.reduceMotion
+                ColorAnimation { duration: 150 }
+            }
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Theme.spacingS
+
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 48
+                    height: 48
+                    radius: Theme.fullRadius(width, height)
+                    color: Theme.withAlpha(Theme.primary, 0.16)
+                    border.width: 1
+                    border.color: Theme.withAlpha(Theme.primary, 0.55)
+
+                    DIcon {
+                        anchors.centerIn: parent
+                        name: peekDropArea.containsDrag ? "download" : "content_paste"
+                        size: 26
+                        color: Theme.primary
+                    }
+                }
+
+                StyledText {
+                    width: Math.max(0, shelf.peekWidth - Theme.spacingM)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: I18n.trFor("transferShelf", "Drop here")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Theme.fontWeightMedium
+                    color: Theme.surfaceText
+                }
+
+                StyledText {
+                    width: Math.max(0, shelf.peekWidth - Theme.spacingL)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: I18n.trFor("transferShelf", "Release to store")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
                 }
             }
         }

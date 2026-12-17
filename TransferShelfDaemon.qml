@@ -15,6 +15,7 @@ PluginComponent {
     property bool shelfCollapsed: false
     property bool previewActive: false
     property bool previewOpenedShelf: false
+    property bool externalDragActive: false
 
     function syncPreview() {
         const preview = PluginService.getGlobalVar(root.pluginId, "preview", false) === true;
@@ -90,6 +91,30 @@ PluginComponent {
         PluginService.setGlobalVar(root.pluginId, "collapsed", value === true);
     }
 
+    function beginExternalDrag() {
+        if (!root.externalDragActive) {
+            const target = focusedScreenName();
+            PluginService.setGlobalVar(root.pluginId, "activeScreen", target);
+            root.activeScreen = target;
+            root.externalDragActive = true;
+        }
+        externalDragWatchdog.restart();
+        return "TRANSFERSHELF_DRAG_BEGIN";
+    }
+
+    function endExternalDrag() {
+        externalDragWatchdog.stop();
+        root.externalDragActive = false;
+        return "TRANSFERSHELF_DRAG_END";
+    }
+
+    Timer {
+        id: externalDragWatchdog
+        interval: 30000
+        repeat: false
+        onTriggered: root.endExternalDrag()
+    }
+
     Connections {
         target: PluginService
 
@@ -144,12 +169,21 @@ PluginComponent {
             return "TRANSFERSHELF_EXPANDED";
         }
 
+        function dragBegin(): string {
+            return root.beginExternalDrag();
+        }
+
+        function dragEnd(): string {
+            return root.endExternalDrag();
+        }
+
         function state(): string {
             return JSON.stringify({
                 "open": root.shelfOpen,
                 "activeScreen": root.activeScreen,
                 "collapsed": root.shelfCollapsed,
                 "preview": root.previewActive,
+                "externalDrag": root.externalDragActive,
                 "screens": (Quickshell.screens || []).map(screen => screen ? screen.name : "")
             });
         }

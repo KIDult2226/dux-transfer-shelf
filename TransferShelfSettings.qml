@@ -53,7 +53,7 @@ PluginSettings {
     Rectangle {
         id: previewFrame
         width: parent.width
-        height: 262
+        height: 166
         radius: Theme.cornerRadiusL
         color: Theme.surfaceContainerLow
         border.width: 1
@@ -176,7 +176,7 @@ PluginSettings {
                 id: previewHandle
                 width: Math.max(5, edgeWidthSlider.value * previewScreen.frameScale)
                 height: Math.max(18, edgeHeightSlider.value * previewScreen.frameScale)
-                x: previewScreen.width - width
+                x: Math.max(0, previewScreen.width - width - Math.max(0, edgeOffsetSlider.value * previewScreen.frameScale))
                 y: Math.max(2, Math.min(previewScreen.height - height - 2, (previewScreen.height - height) / 2 + previewCard.y * 0.18))
                 radius: Math.min(width, height) / 2
                 color: Theme.withAlpha(edgeColorSetting.value, edgeOpacitySlider.value / 100)
@@ -229,10 +229,10 @@ PluginSettings {
             anchors.bottomMargin: Theme.spacingS
             height: 30
             verticalAlignment: Text.AlignVCenter
-            text: I18n.trFor("transferShelf", "Shelf %1 × %2 px · Edge handle %3 × %4 px · Opacity %5%")
+            text: I18n.trFor("transferShelf", "Shelf %1 × %2 px · Handle W%3 L%4 · Edge offset %5 px · Opacity %6%")
                 .arg(widthSlider.value).arg(heightSlider.value)
                 .arg(edgeWidthSlider.value).arg(edgeHeightSlider.value)
-                .arg(edgeOpacitySlider.value)
+                .arg(edgeOffsetSlider.value).arg(edgeOpacitySlider.value)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
             elide: Text.ElideRight
@@ -249,10 +249,21 @@ PluginSettings {
     }
 
     SliderSetting {
+        id: edgeOffsetSlider
+        settingKey: "edgeHandleOffset"
+        label: I18n.trFor("transferShelf", "Handle edge offset")
+        description: I18n.trFor("transferShelf", "Distance from the physical screen edge in logical pixels. 0 keeps the handle flush at the edge; the overlay layer takes priority over edge swipes.")
+        defaultValue: 0
+        minimum: 0
+        maximum: 64
+        unit: " px"
+    }
+
+    SliderSetting {
         id: edgeWidthSlider
         settingKey: "edgeHandleWidth"
-        label: I18n.trFor("transferShelf", "Edge handle width")
-        description: I18n.trFor("transferShelf", "Logical pixels. The handle sits flush at the screen edge; the overlay layer takes priority over edge swipes.")
+        label: I18n.trFor("transferShelf", "Handle thickness (width)")
+        description: I18n.trFor("transferShelf", "Logical pixels across the screen edge. The overlay layer takes priority over compositor edge gestures.")
         defaultValue: 30
         minimum: 12
         maximum: 64
@@ -262,11 +273,11 @@ PluginSettings {
     SliderSetting {
         id: edgeHeightSlider
         settingKey: "edgeHandleHeight"
-        label: I18n.trFor("transferShelf", "Edge handle height")
-        description: I18n.trFor("transferShelf", "Logical pixels. Height of the swipe handle along the screen edge.")
+        label: I18n.trFor("transferShelf", "Handle length (height)")
+        description: I18n.trFor("transferShelf", "Logical pixels along the screen edge.")
         defaultValue: 112
         minimum: 48
-        maximum: 260
+        maximum: 320
         unit: " px"
     }
 

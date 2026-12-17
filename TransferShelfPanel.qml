@@ -56,7 +56,27 @@ PanelWindow {
     readonly property real handleWidth: 30
     readonly property real handleHeight: 112
     property bool cardOnLeftHalf: true
-    readonly property real handleX: shelf.cardOnLeftHalf ? 0 : Math.max(0, shelf.screenW - shelf.handleWidth)
+    // Niri edge-gesture hot zones claim touches at the screen edge before
+    // layer-shell apps. Read the optional TouchGestureService API: older Dux
+    // versions lack edgeZoneWidth, and disabled/unbound edges have no hot zone.
+    readonly property bool touchGestureServiceAvailable: typeof TouchGestureService !== "undefined"
+    readonly property bool touchGesturesEnabled: shelf.touchGestureServiceAvailable && typeof TouchGestureService.enabled === "boolean" && TouchGestureService.enabled === true
+    readonly property string touchEdgeLeft: shelf.touchGestureServiceAvailable && typeof TouchGestureService.edgeLeft === "string" ? TouchGestureService.edgeLeft.trim() : ""
+    readonly property string touchEdgeRight: shelf.touchGestureServiceAvailable && typeof TouchGestureService.edgeRight === "string" ? TouchGestureService.edgeRight.trim() : ""
+    readonly property real touchEdgeZoneWidth: {
+        if (!shelf.touchGestureServiceAvailable || typeof TouchGestureService.edgeZoneWidth !== "number")
+            return 0;
+        const width = Number(TouchGestureService.edgeZoneWidth);
+        return Number.isFinite(width) && width > 0 ? width : 0;
+    }
+    readonly property real handleX: Logic.edgeHandleX(
+        shelf.screenW,
+        shelf.handleWidth,
+        shelf.cardOnLeftHalf,
+        shelf.touchGesturesEnabled,
+        shelf.cardOnLeftHalf ? shelf.touchEdgeLeft : shelf.touchEdgeRight,
+        shelf.touchEdgeZoneWidth
+    )
     readonly property real handleY: {
         const margin = Math.max(0, shelf.settingMargin);
         const center = shelf.posY + shelf.cardH / 2 - shelf.handleHeight / 2;

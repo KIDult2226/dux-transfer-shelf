@@ -16,6 +16,7 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "denormalizePosition",
     "defaultPosition",
     "positionKey",
+    "edgeHandleX",
     "classifyEntry",
     "normalizeEntry",
     "normalizeEntries",
@@ -315,4 +316,29 @@ test("position clamping, normalization and per-screen key", () => {
 
     assert.equal(Logic.positionKey("DP-1"), "position.DP-1");
     assert.equal(Logic.positionKey(""), "position.default");
+});
+
+test("collapsed handle stays clickable inside bound niri edge gesture zones", () => {
+    const sw = 1280;
+    const hw = 30;
+
+    // Legacy Dux / older niri (no edgeZoneWidth property) and unbound or disabled edges stay flush.
+    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", undefined), 0);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", undefined), sw - hw);
+    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "", 13), 0);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "", 13), sw - hw);
+    assert.equal(Logic.edgeHandleX(sw, hw, true, false, "focus-column-left", 13), 0);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, false, "focus-column-right", 13), sw - hw);
+    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 0), 0);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 0), sw - hw);
+
+    // Bound zone width is inclusive at the boundary, so inset is width + 1.
+    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 13), 14);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 13), sw - hw - 14);
+    assert.equal(Logic.edgeHandleX(sw, hw, true, true, "focus-column-left", 48), 49);
+    assert.equal(Logic.edgeHandleX(sw, hw, false, true, "focus-column-right", 48), sw - hw - 49);
+
+    // Extremely large zones clamp within the screen.
+    assert.equal(Logic.edgeHandleX(60, 30, true, true, "focus-column-left", 48), 30);
+    assert.equal(Logic.edgeHandleX(60, 30, false, true, "focus-column-right", 48), 0);
 });

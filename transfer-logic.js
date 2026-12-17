@@ -91,6 +91,30 @@ function positionKey(screenName) {
     return "position." + name;
 }
 
+// Place the collapsed edge handle just inside a bound niri edge-gesture hot
+// zone. niri claims touches on the hot zone boundary inclusively, so a 1 px
+// logical inset is required beyond the reported width. When the gesture
+// service is unavailable (older Dux), disabled, or the edge has no action,
+// keep the legacy flush-to-edge position.
+function edgeHandleX(screenW, handleW, onLeftHalf, gestureEnabled, edgeAction, edgeZoneWidth) {
+    var sw = Math.max(0, Number(screenW) || 0);
+    var hw = Math.max(0, Number(handleW) || 0);
+    var maxX = Math.max(0, sw - hw);
+    var action = edgeAction === null || edgeAction === undefined ? "" : String(edgeAction).trim();
+    if (!gestureEnabled || action.length === 0) {
+        return onLeftHalf ? 0 : maxX;
+    }
+    var zone = Number(edgeZoneWidth);
+    if (!Number.isFinite(zone) || zone <= 0) {
+        return onLeftHalf ? 0 : maxX;
+    }
+    var inset = Math.round(zone) + 1;
+    if (onLeftHalf) {
+        return Math.max(0, Math.min(maxX, inset));
+    }
+    return Math.max(0, maxX - inset);
+}
+
 function baseMime(mimeType) {
     return String(mimeType || "").split(";")[0].trim().toLowerCase();
 }

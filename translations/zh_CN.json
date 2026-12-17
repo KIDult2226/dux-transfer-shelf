@@ -1,0 +1,155 @@
+{
+  "Transfer Shelf / 中转站": {
+    "Transfer Shelf / 中转站": "中转站 / Transfer Shelf"
+  },
+  "Floating movable clipboard shelf: browse/pin/search DMS clipboard history, drag entries out, and drop files, text or images in.": {
+    "Floating movable clipboard shelf: browse/pin/search DMS clipboard history, drag entries out, and drop files, text or images in.": "浮动可拖动的剪贴板中转站：浏览、置顶、搜索 DMS 剪贴板历史，拖出条目，拖入文本、图片或文件。"
+  },
+  "Transfer Shelf uses the built-in DMS clipboard. Open it with `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut), click the bar pill, or drag by the header.": {
+    "Transfer Shelf uses the built-in DMS clipboard. Open it with `dms ipc call transferShelf open|toggle|close` (or bind a compositor shortcut), click the bar pill, or drag by the header.": "中转站复用 DMS 内置剪贴板。可用 `dms ipc call transferShelf open|toggle|close`（或绑定合成器快捷键）打开，也可点击状态栏图标或拖动顶部标题栏。"
+  },
+  "Sidebar width": {
+    "Sidebar width": "侧栏宽度"
+  },
+  "Logical pixels. Clamped to fit small screens.": {
+    "Logical pixels. Clamped to fit small screens.": "逻辑像素；会自动限制以适配小屏幕。"
+  },
+  "Sidebar height": {
+    "Sidebar height": "侧栏高度"
+  },
+  "Screen margin": {
+    "Screen margin": "屏幕边距"
+  },
+  "Minimum distance from screen edges when clamped or restored.": {
+    "Minimum distance from screen edges when clamped or restored.": "位置限制或恢复时与屏幕边缘的最小距离。"
+  },
+  "Copy only (never send paste keystroke)": {
+    "Copy only (never send paste keystroke)": "仅复制（不发送粘贴按键）"
+  },
+  "When off, clicking an entry copies it and then asks DMS to send Ctrl+V to the focused app. Pasting is skipped automatically if the backend reports paste support is unavailable.": {
+    "When off, clicking an entry copies it and then asks DMS to send Ctrl+V to the focused app. Pasting is skipped automatically if the backend reports paste support is unavailable.": "关闭时，点击条目会复制内容，然后请求 DMS 向前台应用发送 Ctrl+V。如果后端报告不支持粘贴，则自动跳过粘贴。"
+  },
+  "Drag long-press threshold": {
+    "Drag long-press threshold": "长按拖拽阈值"
+  },
+  "Hold an entry this long with mouse or touch to start dragging it out.": {
+    "Hold an entry this long with mouse or touch to start dragging it out.": "使用鼠标或触摸长按条目达到此时间后开始拖出。"
+  },
+  "Raw image drag limit": {
+    "Raw image drag limit": "原始图片拖拽上限"
+  },
+  "Images up to this size also offer raw image/* bytes when dragged. Larger images are dragged as file URIs only. Maximum 50 MiB matches DMS maxEntrySize.": {
+    "Images up to this size also offer raw image/* bytes when dragged. Larger images are dragged as file URIs only. Maximum 50 MiB matches DMS maxEntrySize.": "不超过此大小的图片拖拽时还会提供原始 image/* 字节；更大的图片只作为文件 URI 拖拽。最大 50 MiB，与 DMS maxEntrySize 一致。"
+  },
+  "DMS clipboard entry limit: 50 MiB (maxEntrySize). Position is saved per screen as normalized coordinates. Drag-and-drop requires a Wayland compositor with layer-shell and data-device support; X11 targets need the xwayland-satellite XDND bridge.": {
+    "DMS clipboard entry limit: 50 MiB (maxEntrySize). Position is saved per screen as normalized coordinates. Drag-and-drop requires a Wayland compositor with layer-shell and data-device support; X11 targets need the xwayland-satellite XDND bridge.": "DMS 剪贴板单条上限：50 MiB（maxEntrySize）。位置按屏幕以归一化坐标保存。拖拽需要支持 layer-shell 与 data-device 的 Wayland 合成器；X11 目标需要 xwayland-satellite 的 XDND 桥接。"
+  },
+  "Transfer Shelf": {
+    "Transfer Shelf": "中转站"
+  },
+  "Search": {
+    "Search": "搜索"
+  },
+  "Collapse to edge handle": {
+    "Collapse to edge handle": "收起为边缘把手"
+  },
+  "Search clipboard…": {
+    "Search clipboard…": "搜索剪贴板…"
+  },
+  "Pinned": {
+    "Pinned": "已置顶"
+  },
+  "Recents": {
+    "Recents": "最近"
+  },
+  "Clipboard service is not connected": {
+    "Clipboard service is not connected": "剪贴板服务未连接"
+  },
+  "DMS clipboard backend is unavailable": {
+    "DMS clipboard backend is unavailable": "DMS 剪贴板后端不可用"
+  },
+  "Importing dropped content…": {
+    "Importing dropped content…": "正在导入拖入内容…"
+  },
+  "Loading…": {
+    "Loading…": "正在加载…"
+  },
+  "No matching entries": {
+    "No matching entries": "没有匹配的条目"
+  },
+  "No pinned items": {
+    "No pinned items": "暂无置顶条目"
+  },
+  "Clipboard history is empty": {
+    "Clipboard history is empty": "剪贴板历史为空"
+  },
+  "Click to copy · Long-press to drag · Drop here to store": {
+    "Click to copy · Long-press to drag · Drop here to store": "点击复制 · 长按拖拽 · 拖到此处暂存"
+  },
+  "Click to copy + paste · Long-press to drag · Drop here to store": {
+    "Click to copy + paste · Long-press to drag · Drop here to store": "点击复制并粘贴 · 长按拖拽 · 拖到此处暂存"
+  },
+  "Clipboard service not connected": {
+    "Clipboard service not connected": "剪贴板服务未连接"
+  },
+  "Clipboard backend unavailable": {
+    "Clipboard backend unavailable": "剪贴板后端不可用"
+  },
+  "Nothing here yet": {
+    "Nothing here yet": "这里还没有内容"
+  },
+  "Something went wrong": {
+    "Something went wrong": "出现错误"
+  },
+  "Clipboard entry": {
+    "Clipboard entry": "剪贴板条目"
+  },
+  "pinned": {
+    "pinned": "已置顶"
+  },
+  "Pin": {
+    "Pin": "置顶"
+  },
+  "Unpin": {
+    "Unpin": "取消置顶"
+  },
+  "Copy": {
+    "Copy": "复制"
+  },
+  "Delete": {
+    "Delete": "删除"
+  },
+  "(empty)": {
+    "(empty)": "（空）"
+  },
+  "Copied": {
+    "Copied": "已复制"
+  },
+  "Copied to clipboard": {
+    "Copied to clipboard": "已复制到剪贴板"
+  },
+  "Copied — pasting": {
+    "Copied — pasting": "已复制，正在粘贴"
+  },
+  "Unpinned": {
+    "Unpinned": "已取消置顶"
+  },
+  "Deleted": {
+    "Deleted": "已删除"
+  },
+  "Stored and pinned": {
+    "Stored and pinned": "已暂存并置顶"
+  },
+  "Dropped files copied": {
+    "Dropped files copied": "已复制拖入的文件"
+  },
+  "Dropped content stored and pinned": {
+    "Dropped content stored and pinned": "已暂存并置顶拖入内容"
+  },
+  "Dropped content stored": {
+    "Dropped content stored": "已暂存拖入内容"
+  },
+  "Dropped image stored": {
+    "Dropped image stored": "已暂存拖入的图片"
+  }
+}

@@ -1,7 +1,7 @@
 {
     "id": "transferShelf",
-    "name": "Transfer Shelf",
-    "description": "Floating movable clipboard shelf: browse/pin/search DMS clipboard history, drag entries out, and drop files, text or images in.",
+    "name": "Transfer Shelf / 中转站",
+    "description": "Floating movable clipboard shelf / 浮动可拖动剪贴板中转站：browse/pin/search DMS clipboard history, drag entries out, drop files, text or images in / 浏览、置顶、搜索 DMS 剪贴板历史，拖出条目，拖入文本、图片或文件。",
     "version": "1.0.0",
     "license": "MIT",
     "author": "Dux local",

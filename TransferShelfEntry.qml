@@ -23,7 +23,7 @@ Rectangle {
     border.width: root._hovered ? 1 : 0
     border.color: Theme.outlineMedium
 
-    Accessible.name: root.entry ? (root.entry.preview || root.entry.mimeType || "Clipboard entry") : ""
+    Accessible.name: root.entry ? (root.entry.preview || root.entry.mimeType || I18n.trFor("transferShelf", "Clipboard entry")) : ""
     Accessible.role: Accessible.ListItem
 
     function loadThumb() {
@@ -164,7 +164,7 @@ Rectangle {
             iconName: "push_pin"
             filled: root.entry.pinned
             active: root.entry.pinned
-            tooltipText: root.entry.pinned ? "Unpin" : "Pin"
+            tooltipText: root.entry.pinned ? I18n.trFor("transferShelf", "Unpin") : I18n.trFor("transferShelf", "Pin")
             onClicked: {
                 if (root.entry.pinned)
                     root.panel.unpinEntry(root.entry);
@@ -177,7 +177,7 @@ Rectangle {
             buttonSize: 26
             iconSize: 16
             iconName: "content_copy"
-            tooltipText: "Copy"
+            tooltipText: I18n.trFor("transferShelf", "Copy")
             onClicked: root.panel.copyEntry(root.entry)
         }
 
@@ -185,7 +185,7 @@ Rectangle {
             buttonSize: 26
             iconSize: 16
             iconName: "delete"
-            tooltipText: "Delete"
+            tooltipText: I18n.trFor("transferShelf", "Delete")
             onClicked: root.panel.deleteEntry(root.entry)
         }
     }
@@ -200,7 +200,7 @@ Rectangle {
 
         StyledText {
             width: parent.width
-            text: root.entry.preview && root.entry.preview.length > 0 ? root.entry.preview : "(empty)"
+            text: root.entry.preview && root.entry.preview.length > 0 ? root.entry.preview : I18n.trFor("transferShelf", "(empty)")
             color: Theme.surfaceText
             font.pixelSize: Theme.fontSizeMedium
             maximumLineCount: 2

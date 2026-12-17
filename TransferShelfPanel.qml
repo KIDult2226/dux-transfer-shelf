@@ -104,25 +104,25 @@ PanelWindow {
     readonly property var currentEntries: shelf.activeTab === "pinned" ? shelf.pinnedEntries : shelf.recents
     readonly property string statusText: {
         if (!shelf.connected)
-            return "Clipboard service is not connected";
+            return I18n.trFor("transferShelf", "Clipboard service is not connected");
         if (!shelf.clipboardCapable)
-            return "DMS clipboard backend is unavailable";
+            return I18n.trFor("transferShelf", "DMS clipboard backend is unavailable");
         if (shelf.busyImport)
-            return "Importing dropped content…";
+            return I18n.trFor("transferShelf", "Importing dropped content…");
         if (shelf.errorMessage.length > 0)
             return shelf.errorMessage;
         if (shelf.loading && shelf.currentEntries.length === 0)
-            return "Loading…";
+            return I18n.trFor("transferShelf", "Loading…");
         if (shelf.noticeText.length > 0)
             return shelf.noticeText;
         if (shelf.currentEntries.length === 0) {
             if (shelf.searchText.trim().length > 0)
-                return "No matching entries";
-            return shelf.activeTab === "pinned" ? "No pinned items" : "Clipboard history is empty";
+                return I18n.trFor("transferShelf", "No matching entries");
+            return shelf.activeTab === "pinned" ? I18n.trFor("transferShelf", "No pinned items") : I18n.trFor("transferShelf", "Clipboard history is empty");
         }
         if (shelf.copyOnly || !shelf.pasteSupported)
-            return "Click to copy · Long-press to drag · Drop here to store";
-        return "Click to copy + paste · Long-press to drag · Drop here to store";
+            return I18n.trFor("transferShelf", "Click to copy · Long-press to drag · Drop here to store");
+        return I18n.trFor("transferShelf", "Click to copy + paste · Long-press to drag · Drop here to store");
     }
 
     function reloadSettings() {
@@ -227,7 +227,7 @@ PanelWindow {
     }
 
     function showError(message) {
-        shelf.errorMessage = String(message || "Something went wrong");
+        shelf.errorMessage = String(message || I18n.trFor("transferShelf", "Something went wrong"));
         shelf.noticeText = "";
         errorTimer.restart();
         ToastService.showError(shelf.errorMessage);
@@ -362,7 +362,7 @@ PanelWindow {
         if (mime.length > 0)
             parts.push(mime);
         if (entry.pinned)
-            parts.push("pinned");
+            parts.push(I18n.trFor("transferShelf", "pinned"));
         return parts.join(" · ");
     }
 
@@ -379,11 +379,11 @@ PanelWindow {
             }
             shelf.scheduleRefresh();
             if (shelf.copyOnly || !shelf.pasteSupported) {
-                shelf.showNotice("Copied");
-                ToastService.showInfo("Copied to clipboard");
+                shelf.showNotice(I18n.trFor("transferShelf", "Copied"));
+                ToastService.showInfo(I18n.trFor("transferShelf", "Copied to clipboard"));
                 return;
             }
-            shelf.showNotice("Copied — pasting");
+            shelf.showNotice(I18n.trFor("transferShelf", "Copied — pasting"));
             pasteTimer.restart();
         });
     }
@@ -399,8 +399,8 @@ PanelWindow {
                 shelf.showError("Copy failed: " + response.error);
                 return;
             }
-            shelf.showNotice("Copied");
-            ToastService.showInfo("Copied to clipboard");
+            shelf.showNotice(I18n.trFor("transferShelf", "Copied"));
+            ToastService.showInfo(I18n.trFor("transferShelf", "Copied to clipboard"));
             shelf.scheduleRefresh();
         });
     }
@@ -419,7 +419,7 @@ PanelWindow {
                     shelf.showError("Pin failed: " + response.error);
                 return;
             }
-            shelf.showNotice("Pinned");
+            shelf.showNotice(I18n.trFor("transferShelf", "Pinned"));
             shelf.scheduleRefresh();
         });
     }
@@ -434,7 +434,7 @@ PanelWindow {
                 shelf.showError("Unpin failed: " + response.error);
                 return;
             }
-            shelf.showNotice("Unpinned");
+            shelf.showNotice(I18n.trFor("transferShelf", "Unpinned"));
             shelf.scheduleRefresh();
         });
     }
@@ -449,7 +449,7 @@ PanelWindow {
                 shelf.showError("Delete failed: " + response.error);
                 return;
             }
-            shelf.showNotice("Deleted");
+            shelf.showNotice(I18n.trFor("transferShelf", "Deleted"));
             shelf.scheduleRefresh();
         });
     }
@@ -474,7 +474,7 @@ PanelWindow {
                     const limit = Logic.parsePinnedLimitError(pinResponse.error);
                     shelf.showError(limit > 0 ? "Maximum pinned entries reached (" + limit + ")" : "Pin failed: " + pinResponse.error);
                 } else {
-                    shelf.showNotice("Stored and pinned");
+                    shelf.showNotice(I18n.trFor("transferShelf", "Stored and pinned"));
                 }
                 shelf.scheduleRefresh();
             });
@@ -780,7 +780,7 @@ PanelWindow {
                     shelf.showError("Failed to copy dropped files: " + response.error);
                     return;
                 }
-                shelf.showNotice(plan.pinned ? "Dropped files copied" : "Dropped files copied");
+                shelf.showNotice(I18n.trFor("transferShelf", "Dropped files copied"));
                 if (plan.pinned)
                     shelf.pinNewestEntry();
                 shelf.scheduleRefresh();
@@ -806,7 +806,7 @@ PanelWindow {
                     shelf.showError("Failed to store dropped content: " + response.error);
                     return;
                 }
-                shelf.showNotice("Dropped content stored and pinned");
+                shelf.showNotice(I18n.trFor("transferShelf", "Dropped content stored and pinned"));
                 shelf.scheduleRefresh();
             });
         } else {
@@ -819,7 +819,7 @@ PanelWindow {
                     shelf.showError("Failed to store dropped content: " + response.error);
                     return;
                 }
-                shelf.showNotice("Dropped content stored");
+                shelf.showNotice(I18n.trFor("transferShelf", "Dropped content stored"));
                 shelf.scheduleRefresh();
             });
         }
@@ -837,7 +837,7 @@ PanelWindow {
                 shelf.showError("Failed to store dropped image");
                 return;
             }
-            shelf.showNotice("Dropped image stored");
+            shelf.showNotice(I18n.trFor("transferShelf", "Dropped image stored"));
             if (pendingPinned)
                 shelf.pinNewestEntry();
             shelf.scheduleRefresh();
@@ -1080,7 +1080,7 @@ PanelWindow {
 
                     StyledText {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Transfer Shelf"
+                        text: I18n.trFor("transferShelf", "Transfer Shelf")
                         font.pixelSize: Theme.fontSizeLarge
                         font.weight: Theme.fontWeightMedium
                         color: Theme.surfaceText
@@ -1131,13 +1131,13 @@ PanelWindow {
                 TransferShelfIconButton {
                     iconName: "search"
                     active: shelf.searchOpen || shelf.searchActive
-                    tooltipText: "Search"
+                    tooltipText: I18n.trFor("transferShelf", "Search")
                     onClicked: shelf.toggleSearch()
                 }
 
                 TransferShelfIconButton {
                     iconName: shelf.cardOnLeftHalf ? "chevron_left" : "chevron_right"
-                    tooltipText: "Collapse to edge handle"
+                    tooltipText: I18n.trFor("transferShelf", "Collapse to edge handle")
                     onClicked: {
                         shelf.cancelDrag();
                         shelf.releaseSearchFocus();
@@ -1163,7 +1163,7 @@ PanelWindow {
             DTextField {
                 id: searchField
                 anchors.fill: parent
-                placeholderText: "Search clipboard…"
+                placeholderText: I18n.trFor("transferShelf", "Search clipboard…")
                 textColor: Theme.surfaceText
                 backgroundColor: Theme.chipSurface
                 normalBorderColor: Theme.outlineMedium
@@ -1235,7 +1235,7 @@ PanelWindow {
 
                     StyledText {
                         anchors.centerIn: parent
-                        text: "Pinned" + (shelf.pinnedCount > 0 ? " (" + shelf.pinnedCount + ")" : "")
+                        text: I18n.trFor("transferShelf", "Pinned") + (shelf.pinnedCount > 0 ? " (" + shelf.pinnedCount + ")" : "")
                         font.pixelSize: Theme.fontSizeMedium
                         font.weight: shelf.activeTab === "pinned" ? Theme.fontWeightMedium : Font.Normal
                         color: shelf.activeTab === "pinned" ? Theme.accentOnSelectedContainer : Theme.surfaceText
@@ -1278,7 +1278,7 @@ PanelWindow {
 
                     StyledText {
                         anchors.centerIn: parent
-                        text: "Recents" + (shelf.historyCount > 0 ? " (" + shelf.historyCount + ")" : "")
+                        text: I18n.trFor("transferShelf", "Recents") + (shelf.historyCount > 0 ? " (" + shelf.historyCount + ")" : "")
                         font.pixelSize: Theme.fontSizeMedium
                         font.weight: shelf.activeTab === "recents" ? Theme.fontWeightMedium : Font.Normal
                         color: shelf.activeTab === "recents" ? Theme.accentOnSelectedContainer : Theme.surfaceText
@@ -1329,14 +1329,14 @@ PanelWindow {
                 visible: shelf.currentEntries.length === 0
                 text: {
                     if (!shelf.connected)
-                        return "Clipboard service not connected";
+                        return I18n.trFor("transferShelf", "Clipboard service not connected");
                     if (!shelf.clipboardCapable)
-                        return "Clipboard backend unavailable";
+                        return I18n.trFor("transferShelf", "Clipboard backend unavailable");
                     if (shelf.loading)
-                        return "Loading…";
+                        return I18n.trFor("transferShelf", "Loading…");
                     if (shelf.searchText.trim().length > 0)
-                        return "No matching entries";
-                    return shelf.activeTab === "pinned" ? "No pinned items" : "Nothing here yet";
+                        return I18n.trFor("transferShelf", "No matching entries");
+                    return shelf.activeTab === "pinned" ? I18n.trFor("transferShelf", "No pinned items") : I18n.trFor("transferShelf", "Nothing here yet");
                 }
                 horizontalAlignment: Text.AlignHCenter
                 color: Theme.surfaceVariantText

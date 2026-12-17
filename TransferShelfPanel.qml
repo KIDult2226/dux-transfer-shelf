@@ -22,6 +22,11 @@ PanelWindow {
     property var pluginService: null
 
     readonly property string screenName: screen && screen.name ? String(screen.name) : "default"
+    // The layer surface can briefly report a tiny size before anchors settle.
+    // Use the compositor's screen geometry for placement/persistence so the
+    // first open does not get stuck at the 16 px clamp with a bogus size.
+    readonly property real screenW: (screen && screen.width > 0) ? screen.width : width
+    readonly property real screenH: (screen && screen.height > 0) ? screen.height : height
     readonly property bool panelOpen: shelf.daemon ? (shelf.daemon.shelfOpen === true && String(shelf.daemon.activeScreen || "") === shelf.screenName) : false
     readonly property bool collapsed: shelf.daemon ? shelf.daemon.shelfCollapsed === true : false
 
@@ -36,7 +41,7 @@ PanelWindow {
     readonly property int rawImageMaxBytes: Math.max(1, shelf.dragImageMaxMiB) * 1024 * 1024
 
     // ── Geometry ────────────────────────────────────────────────────────────
-    readonly property var fitted: Logic.fitSize(shelf.settingWidth, shelf.settingHeight, shelf.width, shelf.height, shelf.settingMargin)
+    readonly property var fitted: Logic.fitSize(shelf.settingWidth, shelf.settingHeight, shelf.screenW, shelf.screenH, shelf.settingMargin)
     readonly property real cardW: shelf.fitted.w
     readonly property real cardH: shelf.fitted.h
     readonly property real rowWidth: Math.max(0, shelf.cardW - Theme.spacingS * 2)
@@ -50,12 +55,12 @@ PanelWindow {
 
     readonly property real handleWidth: 30
     readonly property real handleHeight: 112
-    readonly property bool cardOnLeftHalf: (shelf.posX + shelf.cardW / 2) < (shelf.width / 2)
-    readonly property real handleX: shelf.cardOnLeftHalf ? 0 : Math.max(0, shelf.width - shelf.handleWidth)
+    property bool cardOnLeftHalf: true
+    readonly property real handleX: shelf.cardOnLeftHalf ? 0 : Math.max(0, shelf.screenW - shelf.handleWidth)
     readonly property real handleY: {
         const margin = Math.max(0, shelf.settingMargin);
         const center = shelf.posY + shelf.cardH / 2 - shelf.handleHeight / 2;
-        const maxY = Math.max(margin, shelf.height - shelf.handleHeight - margin);
+        const maxY = Math.max(margin, shelf.screenH - shelf.handleHeight - margin);
         return Math.round(Math.max(margin, Math.min(maxY, center)));
     }
 
@@ -138,8 +143,16 @@ PanelWindow {
     }
 
     // ── Position persistence ────────────────────────────────────────────────
+    function hasUsableScreen() {
+        return shelf.screenW >= 100 && shelf.screenH >= 100;
+    }
+
+    function syncCardSide() {
+        shelf.cardOnLeftHalf = (shelf.posX + shelf.cardW / 2) < (shelf.screenW / 2);
+    }
+
     function loadPosition() {
-        if (shelf.width <= 0 || shelf.height <= 0)
+        if (!shelf.hasUsableScreen())
             return;
         let saved = null;
         try {
@@ -150,24 +163,26 @@ PanelWindow {
         }
         let p;
         if (saved && typeof saved === "object" && saved.nx !== undefined && saved.ny !== undefined)
-            p = Logic.denormalizePosition(saved, shelf.cardW, shelf.cardH, shelf.width, shelf.height, shelf.settingMargin);
+            p = Logic.denormalizePosition(saved, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
         else
-            p = Logic.defaultPosition(shelf.cardW, shelf.cardH, shelf.width, shelf.height, shelf.settingMargin);
+            p = Logic.defaultPosition(shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
         shelf.posX = p.x;
         shelf.posY = p.y;
         shelf.posReady = true;
+        shelf.syncCardSide();
     }
 
     function clampCurrentPosition() {
-        if (shelf.width <= 0 || shelf.height <= 0)
+        if (!shelf.hasUsableScreen())
             return;
-        const p = Logic.clampPosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.width, shelf.height, shelf.settingMargin);
+        const p = Logic.clampPosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
         shelf.posX = p.x;
         shelf.posY = p.y;
+        shelf.syncCardSide();
     }
 
     function updatePositionForGeometry() {
-        if (shelf.width <= 0 || shelf.height <= 0)
+        if (!shelf.hasUsableScreen())
             return;
         if (!shelf.posReady)
             shelf.loadPosition();
@@ -178,7 +193,7 @@ PanelWindow {
     function persistPosition() {
         if (!shelf.pluginService)
             return;
-        const normalized = Logic.normalizePosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.width, shelf.height, shelf.settingMargin);
+        const normalized = Logic.normalizePosition(shelf.posX, shelf.posY, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
         shelf.pluginService.savePluginData(shelf.pluginId, Logic.positionKey(shelf.screenName), normalized);
     }
 
@@ -833,6 +848,8 @@ PanelWindow {
     }
 
     onPanelOpenChanged: shelf.syncShelfOpen()
+    onScreenWChanged: shelf.updatePositionForGeometry()
+    onScreenHChanged: shelf.updatePositionForGeometry()
     onWidthChanged: shelf.updatePositionForGeometry()
     onHeightChanged: shelf.updatePositionForGeometry()
     onFittedChanged: shelf.updatePositionForGeometry()
@@ -1081,9 +1098,10 @@ PanelWindow {
                             return;
                         const dx = point.scenePosition.x - shelf.dragPressScene.x;
                         const dy = point.scenePosition.y - shelf.dragPressScene.y;
-                        const p = Logic.clampPosition(shelf.dragStartX + dx, shelf.dragStartY + dy, shelf.cardW, shelf.cardH, shelf.width, shelf.height, shelf.settingMargin);
+                        const p = Logic.clampPosition(shelf.dragStartX + dx, shelf.dragStartY + dy, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
                         shelf.posX = p.x;
                         shelf.posY = p.y;
+                        shelf.syncCardSide();
                     }
                 }
             }

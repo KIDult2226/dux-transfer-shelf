@@ -1,0 +1,318 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadQmlJs } from "./qmljs.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const Logic = loadQmlJs("transfer-logic.js", [
+    "MAX_ENTRY_BYTES",
+    "DEFAULT_DRAG_IMAGE_MAX_BYTES",
+    "fitSize",
+    "clampPosition",
+    "normalizePosition",
+    "denormalizePosition",
+    "defaultPosition",
+    "positionKey",
+    "classifyEntry",
+    "normalizeEntry",
+    "normalizeEntries",
+    "formatSize",
+    "parsePinnedLimitError",
+    "guardSize",
+    "base64ToBytes",
+    "byteLengthOf",
+    "toUint8Array",
+    "base64ToArrayBuffer",
+    "bytesToBase64",
+    "utf8Encode",
+    "utf8Decode",
+    "decodeTextBase64",
+    "planDrag",
+    "buildTextMimeData",
+    "parseUriList",
+    "pathsFromUriList",
+    "buildFileMimeData",
+    "buildImageMimeData",
+    "planDrop",
+    "dropPlanBase64",
+    "entriesFromClipboardState"
+]);
+
+test("manifest declares composite transferShelf with required permissions", () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
+    assert.equal(manifest.id, "transferShelf");
+    assert.equal(manifest.type, "composite");
+    assert.equal(manifest.requires_dms, ">=2.0.0");
+    assert.deepEqual(manifest.permissions, ["settings_read", "settings_write", "process"]);
+    assert.ok(manifest.components.daemon);
+    assert.ok(manifest.components.widget);
+    assert.ok(manifest.settings);
+    for (const rel of [manifest.components.daemon, manifest.components.widget, manifest.settings]) {
+        assert.ok(fs.existsSync(path.join(repoRoot, rel)), `${rel} exists`);
+    }
+});
+
+test("no legacy clipboard backends are referenced in plugin sources", () => {
+    const files = fs.readdirSync(repoRoot).filter(f => f.endsWith(".qml") || f.endsWith(".js"));
+    for (const file of files) {
+        const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+        assert.equal(/\bcliphist\b|\bwhist\b|\bwl-copy\b|\bwl-paste\b/.test(text), false, `${file} must not use legacy clipboard tools`);
+    }
+});
+
+test("normalizeEntry classifies text, html, files and images", () => {
+    const text = Logic.normalizeEntry({ id: 7, mimeType: "text/plain;charset=utf-8", preview: "hello", size: 5 });
+    assert.equal(text.kind, "text");
+    assert.equal(text.id, 7);
+    assert.equal(text.pinned, false);
+
+    const html = Logic.normalizeEntry({ id: 8, mimeType: "text/plain;charset=utf-8", altMimeType: "text/html", preview: "hi", size: 2 });
+    assert.equal(html.kind, "html");
+
+    const files = Logic.normalizeEntry({ id: 9, mimeType: "text/uri-list", preview: "[[ file a]]", size: 20 });
+    assert.equal(files.kind, "files");
+
+    const image = Logic.normalizeEntry({ id: 10, mimeType: "image/png", isImage: true, preview: "[[ image ]]", size: 1234, pinned: true });
+    assert.equal(image.kind, "image");
+    assert.equal(image.pinned, true);
+
+    assert.equal(Logic.normalizeEntry({ id: 0 }), null);
+    assert.equal(Logic.normalizeEntry({ id: "bad" }), null);
+    assert.equal(Logic.normalizeEntry(null), null);
+    assert.deepEqual(Logic.normalizeEntries([{ id: 1 }, { id: -2 }, { id: 3, mimeType: "text/html" }]).map(e => e.id), [1, 3]);
+});
+
+test("size guard and 50 MiB limit", () => {
+    assert.equal(Logic.MAX_ENTRY_BYTES, 52428800);
+    assert.equal(Logic.guardSize(1024, Logic.MAX_ENTRY_BYTES).ok, true);
+    assert.equal(Logic.guardSize(Logic.MAX_ENTRY_BYTES, Logic.MAX_ENTRY_BYTES).ok, true);
+    const over = Logic.guardSize(Logic.MAX_ENTRY_BYTES + 1, Logic.MAX_ENTRY_BYTES);
+    assert.equal(over.ok, false);
+    assert.match(over.error, /50\.0 MiB/);
+    assert.equal(Logic.formatSize(0), "0 B");
+    assert.equal(Logic.formatSize(1024), "1.0 KiB");
+    assert.equal(Logic.formatSize(52428800), "50.0 MiB");
+});
+
+test("base64 and UTF-8 round trip including ArrayBuffer and multibyte text", () => {
+    const text = "Hello, 世界 👋\nline2";
+    const bytes = Logic.utf8Encode(text);
+    const b64 = Logic.bytesToBase64(bytes);
+    assert.equal(b64, Buffer.from(text, "utf8").toString("base64"));
+    assert.equal(Logic.utf8Decode(Logic.base64ToBytes(b64)), text);
+    assert.equal(Logic.decodeTextBase64(b64), text);
+
+    const buffer = Logic.base64ToArrayBuffer(b64);
+    assert.ok(buffer instanceof ArrayBuffer);
+    assert.equal(Buffer.from(buffer).toString("utf8"), text);
+    assert.equal(Logic.byteLengthOf(buffer), bytes.length);
+
+    assert.equal(Logic.bytesToBase64(new Uint8Array([0])), "AA==");
+    assert.equal(Logic.bytesToBase64(new Uint8Array([0, 1])), "AAE=");
+    assert.equal(Logic.bytesToBase64(new Uint8Array([0, 1, 2, 3])), "AAECAw==");
+    assert.throws(() => Logic.base64ToBytes("!!!not-base64"));
+});
+
+test("planDrag maps entry kinds to required requests", () => {
+    const textEntry = Logic.normalizeEntry({ id: 1, mimeType: "text/plain", size: 10 });
+    assert.deepEqual(Logic.planDrag(textEntry), {
+        ok: true,
+        kind: "text",
+        needExport: false,
+        needFullEntry: true,
+        includeRawImage: false
+    });
+
+    const fileEntry = Logic.normalizeEntry({ id: 2, mimeType: "text/uri-list", size: 30 });
+    assert.equal(Logic.planDrag(fileEntry).needExport, true);
+    assert.equal(Logic.planDrag(fileEntry).needFullEntry, false);
+
+    const imageEntry = Logic.normalizeEntry({ id: 3, mimeType: "image/png", isImage: true, size: 1024 });
+    const imagePlan = Logic.planDrag(imageEntry, { rawImageMaxBytes: 2048 });
+    assert.equal(imagePlan.kind, "image");
+    assert.equal(imagePlan.includeRawImage, true);
+    assert.equal(imagePlan.needFullEntry, true);
+
+    const bigImage = Logic.normalizeEntry({ id: 4, mimeType: "image/png", isImage: true, size: 3000 });
+    const bigPlan = Logic.planDrag(bigImage, { rawImageMaxBytes: 2048 });
+    assert.equal(bigPlan.ok, true);
+    assert.equal(bigPlan.includeRawImage, false);
+    assert.match(bigPlan.skippedRawReason, /2\.0 KiB/);
+
+    const huge = Logic.normalizeEntry({ id: 5, mimeType: "image/png", isImage: true, size: Logic.MAX_ENTRY_BYTES + 1 });
+    const hugePlan = Logic.planDrag(huge);
+    assert.equal(hugePlan.ok, false);
+    assert.match(hugePlan.error, /50\.0 MiB/);
+});
+
+test("buildTextMimeData emits plain, utf8 and html formats", () => {
+    const plain = Buffer.from("hello world", "utf8").toString("base64");
+    const entry = Logic.normalizeEntry({ id: 1, mimeType: "text/plain", size: 11 });
+    const built = Logic.buildTextMimeData(entry, { data: plain });
+    assert.equal(built.mimeData["text/plain"], "hello world");
+    assert.equal(built.mimeData["text/plain;charset=utf-8"], "hello world");
+    assert.equal(built.mimeData["text/html"], undefined);
+
+    const html = "<b>hi</b>";
+    const altEntry = Logic.normalizeEntry({ id: 2, mimeType: "text/plain;charset=utf-8", altMimeType: "text/html", size: 11 });
+    const withHtml = Logic.buildTextMimeData(altEntry, {
+        data: plain,
+        altData: Buffer.from(html, "utf8").toString("base64"),
+        altMimeType: "text/html"
+    });
+    assert.equal(withHtml.mimeData["text/plain"], "hello world");
+    assert.equal(withHtml.mimeData["text/html"], html);
+
+    const htmlOnly = Logic.normalizeEntry({ id: 3, mimeType: "text/html", size: 8 });
+    const only = Logic.buildTextMimeData(htmlOnly, { data: Buffer.from(html, "utf8").toString("base64") });
+    assert.equal(only.mimeData["text/html"], html);
+    assert.equal(only.mimeData["text/plain"], html);
+});
+
+test("builtin clipboard state normalization", () => {
+    const state = Logic.entriesFromClipboardState({
+        enabled: true,
+        revision: 12,
+        historyCount: 5,
+        pinnedCount: 2,
+        current: { id: 11, mimeType: "image/png", isImage: true, preview: "[[ image ]]", size: 100 }
+    });
+    assert.equal(state.revision, 12);
+    assert.equal(state.historyCount, 5);
+    assert.equal(state.pinnedCount, 2);
+    assert.equal(state.current.kind, "image");
+});
+
+test("file URI list parsing and file drag payload", () => {
+    const uris = Logic.parseUriList("# comment\r\nfile:///tmp/a%20b.txt\r\n\r\nfile:///tmp/c.png\r\n");
+    assert.deepEqual(uris, ["file:///tmp/a%20b.txt", "file:///tmp/c.png"]);
+    assert.deepEqual(Logic.pathsFromUriList("file:///tmp/a%20b.txt\r\nfile://localhost/tmp/c.png\r\n"), ["/tmp/a b.txt", "/tmp/c.png"]);
+
+    const exported = {
+        fileUrl: "file:///tmp/a%20b.txt",
+        uriList: "file:///tmp/a%20b.txt\r\nfile:///tmp/c.png\r\n",
+        portalKey: "portal-key-123"
+    };
+    const built = Logic.buildFileMimeData(Logic.normalizeEntry({ id: 2, mimeType: "text/uri-list", size: 10 }), exported);
+    assert.equal(built.mimeData["text/uri-list"], "file:///tmp/a%20b.txt\r\nfile:///tmp/c.png\r\n");
+    assert.equal(built.mimeData["x-special/gnome-copied-files"], "copy\nfile:///tmp/a%20b.txt\nfile:///tmp/c.png\n");
+    assert.equal(built.mimeData["application/vnd.portal.filetransfer"], "portal-key-123");
+    assert.equal(built.mimeData["text/uri-list"].includes("move"), false);
+});
+
+test("image drag includes raw bytes below threshold and skips above it", () => {
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const b64 = pngBytes.toString("base64");
+    const entry = Logic.normalizeEntry({ id: 3, mimeType: "image/png", isImage: true, size: pngBytes.length });
+    const exportInfo = { fileUrl: "file:///tmp/img.png", uriList: "file:///tmp/img.png\r\n", portalKey: "k" };
+    const built = Logic.buildImageMimeData(entry, exportInfo, { data: b64 }, { rawImageMaxBytes: 1024 });
+    assert.equal(built.rawIncluded, true);
+    assert.equal(built.mimeData["text/uri-list"], "file:///tmp/img.png\r\n");
+    assert.equal(built.mimeData["x-special/gnome-copied-files"], "copy\nfile:///tmp/img.png\n");
+    assert.equal(built.mimeData["application/vnd.portal.filetransfer"], "k");
+    assert.ok(built.mimeData["image/png"] instanceof ArrayBuffer);
+    assert.deepEqual([...new Uint8Array(built.mimeData["image/png"])], [...pngBytes]);
+
+    const overRaw = Logic.buildImageMimeData(entry, exportInfo, { data: b64 }, { rawImageMaxBytes: 4 });
+    assert.equal(overRaw.rawIncluded, false);
+    assert.equal(overRaw.mimeData["image/png"], undefined);
+    assert.equal(overRaw.mimeData["text/uri-list"], "file:///tmp/img.png\r\n");
+    assert.match(overRaw.skippedRawReason, /raw drag limit/);
+
+    const huge = Logic.normalizeEntry({ id: 4, mimeType: "image/png", isImage: true, size: Logic.MAX_ENTRY_BYTES + 1 });
+    const rejected = Logic.buildImageMimeData(huge, exportInfo, null, {});
+    assert.equal(rejected.mimeData, null);
+    assert.match(rejected.error, /50\.0 MiB/);
+});
+
+test("planDrop prioritizes uri-list, image, text, html and enforces limits", () => {
+    const files = Logic.planDrop({
+        uriList: "file:///tmp/a%20b.txt\r\n",
+        text: "/tmp/a b.txt",
+        pinned: true
+    });
+    assert.equal(files.ok, true);
+    assert.equal(files.kind, "files");
+    assert.equal(files.mimeType, "text/uri-list");
+    assert.deepEqual(files.paths, ["/tmp/a b.txt"]);
+    assert.equal(files.pinned, true);
+
+    const image = Logic.planDrop({
+        imageMime: "image/png",
+        imageBytesLength: 2048,
+        text: "ignored when an image payload exists"
+    });
+    assert.equal(image.kind, "image");
+    assert.equal(image.byteLength, 2048);
+
+    const text = Logic.planDrop({ text: "hello 世界", html: "<b>hello 世界</b>", pinned: true });
+    assert.equal(text.kind, "text");
+    assert.equal(text.mimeType, "text/plain;charset=utf-8");
+    assert.equal(text.pinned, true);
+    assert.equal(Logic.utf8Decode(Logic.base64ToBytes(Logic.dropPlanBase64(text))), "hello 世界");
+
+    const html = Logic.planDrop({ html: "<b>only</b>" });
+    assert.equal(html.kind, "html");
+    assert.equal(html.mimeType, "text/html");
+
+    const hugeImage = Logic.planDrop({ imageMime: "image/png", imageBytesLength: Logic.MAX_ENTRY_BYTES + 1 });
+    assert.equal(hugeImage.ok, false);
+    assert.match(hugeImage.error, /50\.0 MiB/);
+
+    const hugeText = Logic.planDrop({ text: "x".repeat(Logic.MAX_ENTRY_BYTES + 1) });
+    assert.equal(hugeText.ok, false);
+
+    const empty = Logic.planDrop({});
+    assert.equal(empty.ok, false);
+    assert.equal(empty.error, "");
+});
+
+test("pinned limit errors are parsed", () => {
+    assert.equal(Logic.parsePinnedLimitError("maximum pinned entries reached (25)"), 25);
+    assert.equal(Logic.parsePinnedLimitError("Maximum pinned entries reached (100)"), 100);
+    assert.equal(Logic.parsePinnedLimitError("entry not found"), 0);
+    assert.equal(Logic.parsePinnedLimitError(""), 0);
+});
+
+test("position clamping, normalization and per-screen key", () => {
+    const fitted = Logic.fitSize(360, 600, 1920, 1080, 16);
+    assert.deepEqual(fitted, { w: 360, h: 600 });
+
+    const left = Logic.clampPosition(-50, -100, 360, 600, 1920, 1080, 16);
+    assert.equal(left.x, 16);
+    assert.equal(left.y, 16);
+
+    const right = Logic.clampPosition(5000, 5000, 360, 600, 1920, 1080, 16);
+    assert.equal(right.x, 1920 - 16 - 360);
+    assert.equal(right.y, 1080 - 16 - 600);
+
+    const saved = Logic.normalizePosition(right.x, right.y, 360, 600, 1920, 1080, 16);
+    assert.equal(saved.nx, 1);
+    assert.equal(saved.ny, 1);
+
+    const restored = Logic.denormalizePosition(saved, 360, 600, 1920, 1080, 16);
+    assert.equal(restored.x, right.x);
+    assert.equal(restored.y, right.y);
+
+    // Different resolution keeps the edge intent.
+    const smaller = Logic.denormalizePosition(saved, 360, 600, 1280, 720, 16);
+    assert.equal(smaller.x, 1280 - 16 - 360);
+    assert.equal(smaller.y, 720 - 16 - 600);
+
+    const def = Logic.defaultPosition(360, 600, 1920, 1080, 16);
+    assert.equal(def.x, 1920 - 16 - 360);
+    assert.equal(def.y, Math.round((1080 - 600) / 2));
+
+    // Oversized card is clamped to the screen.
+    const small = Logic.clampPosition(10, 10, 800, 900, 640, 480, 16);
+    assert.equal(small.w, 640 - 32);
+    assert.equal(small.h, 480 - 32);
+    assert.equal(small.x, 16);
+    assert.equal(small.y, 16);
+
+    assert.equal(Logic.positionKey("DP-1"), "position.DP-1");
+    assert.equal(Logic.positionKey(""), "position.default");
+});

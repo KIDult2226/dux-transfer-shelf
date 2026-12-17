@@ -1,0 +1,617 @@
+.pragma library
+
+// Pure data/geometry helpers shared by the transferShelf QML components and
+// the Node tests. Keep this file free of Qt/DMS dependencies.
+
+var MAX_ENTRY_BYTES = 52428800; // DMS clipboard maxEntrySize (50 MiB)
+var DEFAULT_DRAG_IMAGE_MAX_BYTES = 16777216; // 16 MiB raw image drag threshold
+var DEFAULT_MAX_PINNED = 25;
+var DEFAULT_LONG_PRESS_MS = 250;
+var DEFAULT_WIDTH = 360;
+var DEFAULT_HEIGHT = 600;
+var DEFAULT_MARGIN = 16;
+
+function clamp(value, minValue, maxValue) {
+    if (maxValue < minValue)
+        return minValue;
+    return Math.max(minValue, Math.min(maxValue, value));
+}
+
+function fitSize(preferredW, preferredH, screenW, screenH, margin) {
+    var m = Math.max(0, Number(margin) || 0);
+    var sw = Number(screenW) || 0;
+    var sh = Number(screenH) || 0;
+    var pw = Number(preferredW) || DEFAULT_WIDTH;
+    var ph = Number(preferredH) || DEFAULT_HEIGHT;
+    if (sw <= 0 || sh <= 0)
+        return { w: Math.round(pw), h: Math.round(ph) };
+    var availW = Math.max(0, sw - 2 * m);
+    var availH = Math.max(0, sh - 2 * m);
+    var w = clamp(Math.round(pw), Math.min(240, availW), availW);
+    var h = clamp(Math.round(ph), Math.min(240, availH), availH);
+    return { w: Math.round(w), h: Math.round(h) };
+}
+
+function clampPosition(x, y, w, h, screenW, screenH, margin) {
+    var m = Math.max(0, Number(margin) || 0);
+    var sw = Math.max(0, Number(screenW) || 0);
+    var sh = Math.max(0, Number(screenH) || 0);
+    var fitted = fitSize(w, h, sw, sh, m);
+    var fw = fitted.w;
+    var fh = fitted.h;
+    var maxX = Math.max(m, sw - m - fw);
+    var maxY = Math.max(m, sh - m - fh);
+    var px = Number.isFinite(Number(x)) ? Number(x) : m;
+    var py = Number.isFinite(Number(y)) ? Number(y) : m;
+    return {
+        x: Math.round(clamp(px, m, maxX)),
+        y: Math.round(clamp(py, m, maxY)),
+        w: fw,
+        h: fh
+    };
+}
+
+function normalizePosition(x, y, w, h, screenW, screenH, margin) {
+    var m = Math.max(0, Number(margin) || 0);
+    var sw = Math.max(0, Number(screenW) || 0);
+    var sh = Math.max(0, Number(screenH) || 0);
+    var p = clampPosition(x, y, w, h, sw, sh, m);
+    var travelX = sw - 2 * m - p.w;
+    var travelY = sh - 2 * m - p.h;
+    return {
+        nx: travelX > 0 ? clamp((p.x - m) / travelX, 0, 1) : 0.5,
+        ny: travelY > 0 ? clamp((p.y - m) / travelY, 0, 1) : 0.5
+    };
+}
+
+function denormalizePosition(saved, w, h, screenW, screenH, margin) {
+    var m = Math.max(0, Number(margin) || 0);
+    var sw = Math.max(0, Number(screenW) || 0);
+    var sh = Math.max(0, Number(screenH) || 0);
+    var fitted = fitSize(w, h, sw, sh, m);
+    var nx = saved && Number.isFinite(Number(saved.nx)) ? clamp(Number(saved.nx), 0, 1) : 1;
+    var ny = saved && Number.isFinite(Number(saved.ny)) ? clamp(Number(saved.ny), 0, 1) : 0.5;
+    var travelX = Math.max(0, sw - 2 * m - fitted.w);
+    var travelY = Math.max(0, sh - 2 * m - fitted.h);
+    return clampPosition(m + nx * travelX, m + ny * travelY, fitted.w, fitted.h, sw, sh, m);
+}
+
+function defaultPosition(w, h, screenW, screenH, margin) {
+    var m = Math.max(0, Number(margin) || 0);
+    var sw = Math.max(0, Number(screenW) || 0);
+    var sh = Math.max(0, Number(screenH) || 0);
+    var fitted = fitSize(w, h, sw, sh, m);
+    var x = sw - m - fitted.w;
+    var y = Math.round((sh - fitted.h) / 2);
+    return clampPosition(x, y, fitted.w, fitted.h, sw, sh, m);
+}
+
+function positionKey(screenName) {
+    var name = String(screenName || "default").replace(/[^A-Za-z0-9_.-]/g, "_");
+    return "position." + name;
+}
+
+function baseMime(mimeType) {
+    return String(mimeType || "").split(";")[0].trim().toLowerCase();
+}
+
+function classifyEntry(mimeType, isImage, altMimeType) {
+    var mime = baseMime(mimeType);
+    var alt = baseMime(altMimeType);
+    if (isImage === true || mime.indexOf("image/") === 0)
+        return "image";
+    if (mime === "text/uri-list")
+        return "files";
+    if (mime === "text/html" || alt === "text/html")
+        return "html";
+    return "text";
+}
+
+function normalizeEntry(raw) {
+    if (!raw || typeof raw !== "object")
+        return null;
+    var id = Number(raw.id);
+    if (!Number.isFinite(id) || id <= 0 || Math.floor(id) !== id)
+        return null;
+    var mimeType = String(raw.mimeType || "text/plain;charset=utf-8");
+    var altMimeType = String(raw.altMimeType || "");
+    var isImage = raw.isImage === true || baseMime(mimeType).indexOf("image/") === 0;
+    var size = Number(raw.size);
+    if (!Number.isFinite(size) || size < 0)
+        size = 0;
+    var preview = raw.preview === undefined || raw.preview === null ? "" : String(raw.preview);
+    var hash = raw.hash === undefined || raw.hash === null ? "" : String(raw.hash);
+    return {
+        id: id,
+        mimeType: mimeType,
+        altMimeType: altMimeType,
+        preview: preview,
+        size: size,
+        timestamp: raw.timestamp || "",
+        isImage: isImage,
+        kind: classifyEntry(mimeType, isImage, altMimeType),
+        pinned: raw.pinned === true,
+        hash: hash
+    };
+}
+
+function normalizeEntries(list) {
+    if (!Array.isArray(list))
+        return [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var entry = normalizeEntry(list[i]);
+        if (entry)
+            out.push(entry);
+    }
+    return out;
+}
+
+function formatSize(bytes) {
+    var n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0)
+        return "";
+    if (n < 1024)
+        return Math.round(n) + " B";
+    if (n < 1024 * 1024)
+        return (n / 1024).toFixed(1) + " KiB";
+    return (n / (1024 * 1024)).toFixed(1) + " MiB";
+}
+
+function parsePinnedLimitError(error) {
+    var match = /maximum pinned entries reached \((\d+)\)/i.exec(String(error || ""));
+    return match ? Number(match[1]) : 0;
+}
+
+function guardSize(bytes, maxBytes) {
+    var limit = maxBytes > 0 ? maxBytes : MAX_ENTRY_BYTES;
+    var n = Number(bytes) || 0;
+    if (n <= 0)
+        return { ok: true, bytes: 0 };
+    if (n > limit)
+        return { ok: false, bytes: n, error: "Payload is larger than the " + formatSize(limit) + " clipboard limit (" + formatSize(n) + ")" };
+    return { ok: true, bytes: n };
+}
+
+// ── base64 / UTF-8 ─────────────────────────────────────────────────────────
+
+var B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var B64_LOOKUP = null;
+
+function base64Lookup() {
+    if (B64_LOOKUP)
+        return B64_LOOKUP;
+    var table = new Int16Array(256);
+    for (var i = 0; i < 256; i++)
+        table[i] = -1;
+    for (var j = 0; j < B64_CHARS.length; j++)
+        table[B64_CHARS.charCodeAt(j)] = j;
+    B64_LOOKUP = table;
+    return table;
+}
+
+function toUint8Array(value) {
+    if (!value)
+        return new Uint8Array(0);
+    if (value instanceof Uint8Array)
+        return value;
+    var tag = Object.prototype.toString.call(value);
+    if (tag === "[object ArrayBuffer]" || value instanceof ArrayBuffer)
+        return new Uint8Array(value);
+    if (value.buffer && (Object.prototype.toString.call(value.buffer) === "[object ArrayBuffer]" || value.buffer instanceof ArrayBuffer))
+        return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.length || 0);
+    if (typeof value.length === "number")
+        return new Uint8Array(value);
+    return new Uint8Array(value);
+}
+
+function byteLengthOf(value) {
+    if (!value)
+        return 0;
+    var bytes = toUint8Array(value);
+    return bytes.length;
+}
+
+function base64ToBytes(input) {
+    var str = String(input || "");
+    var comma = str.indexOf(",");
+    if (str.slice(0, 5) === "data:" && comma !== -1)
+        str = str.slice(comma + 1);
+    str = str.replace(/\s+/g, "");
+    if (str.length === 0)
+        return new Uint8Array(0);
+    var lookup = base64Lookup();
+    var clean = [];
+    for (var i = 0; i < str.length; i++) {
+        var code = str.charCodeAt(i);
+        if (code === 61) // '='
+            break;
+        var v = code < 256 ? lookup[code] : -1;
+        if (v < 0)
+            throw new Error("invalid base64 data");
+        clean.push(v);
+    }
+    if (clean.length === 0)
+        return new Uint8Array(0);
+    var outLen = Math.floor((clean.length * 3) / 4);
+    var out = new Uint8Array(outLen);
+    var o = 0;
+    var i2 = 0;
+    while (i2 + 4 <= clean.length) {
+        var n = (clean[i2] << 18) | (clean[i2 + 1] << 12) | (clean[i2 + 2] << 6) | clean[i2 + 3];
+        out[o++] = (n >> 16) & 255;
+        out[o++] = (n >> 8) & 255;
+        out[o++] = n & 255;
+        i2 += 4;
+    }
+    var rem = clean.length - i2;
+    if (rem === 2) {
+        var n2 = (clean[i2] << 18) | (clean[i2 + 1] << 12);
+        out[o++] = (n2 >> 16) & 255;
+    } else if (rem === 3) {
+        var n3 = (clean[i2] << 18) | (clean[i2 + 1] << 12) | (clean[i2 + 2] << 6);
+        out[o++] = (n3 >> 16) & 255;
+        out[o++] = (n3 >> 8) & 255;
+    }
+    return out.subarray(0, o);
+}
+
+function base64ToArrayBuffer(input) {
+    var bytes = base64ToBytes(input);
+    var buffer = new ArrayBuffer(bytes.length);
+    var view = new Uint8Array(buffer);
+    view.set(bytes);
+    return buffer;
+}
+
+function bytesToBase64(value) {
+    var bytes = toUint8Array(value);
+    var parts = [];
+    var chunk = "";
+    var i = 0;
+    while (i + 3 <= bytes.length) {
+        var n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+        chunk += B64_CHARS[(n >> 18) & 63] + B64_CHARS[(n >> 12) & 63] + B64_CHARS[(n >> 6) & 63] + B64_CHARS[n & 63];
+        i += 3;
+        if (chunk.length >= 8192) {
+            parts.push(chunk);
+            chunk = "";
+        }
+    }
+    var rem = bytes.length - i;
+    if (rem === 1) {
+        var a = bytes[i];
+        chunk += B64_CHARS[(a >> 2) & 63] + B64_CHARS[((a & 3) << 4) & 63] + "==";
+    } else if (rem === 2) {
+        var b0 = bytes[i];
+        var b1 = bytes[i + 1];
+        chunk += B64_CHARS[(b0 >> 2) & 63] + B64_CHARS[(((b0 & 3) << 4) | (b1 >> 4)) & 63] + B64_CHARS[((b1 & 15) << 2) & 63] + "=";
+    }
+    if (chunk.length > 0)
+        parts.push(chunk);
+    return parts.join("");
+}
+
+function utf8Encode(text) {
+    var str = String(text === undefined || text === null ? "" : text);
+    var bytes = [];
+    for (var i = 0; i < str.length; i++) {
+        var code = str.charCodeAt(i);
+        if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+            var low = str.charCodeAt(i + 1);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                i++;
+            }
+        }
+        if (code < 0x80) {
+            bytes.push(code);
+        } else if (code < 0x800) {
+            bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+        } else if (code < 0x10000) {
+            bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+        } else {
+            bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+        }
+    }
+    return new Uint8Array(bytes);
+}
+
+function utf8Decode(value) {
+    var bytes = toUint8Array(value);
+    var out = [];
+    var i = 0;
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF)
+        i = 3;
+    while (i < bytes.length) {
+        var b0 = bytes[i++];
+        if (b0 < 0x80) {
+            out.push(b0);
+        } else if ((b0 & 0xE0) === 0xC0 && i < bytes.length && (bytes[i] & 0xC0) === 0x80) {
+            out.push(((b0 & 0x1F) << 6) | (bytes[i++] & 0x3F));
+        } else if ((b0 & 0xF0) === 0xE0 && i + 1 < bytes.length && (bytes[i] & 0xC0) === 0x80 && (bytes[i + 1] & 0xC0) === 0x80) {
+            out.push(((b0 & 0x0F) << 12) | ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F));
+        } else if ((b0 & 0xF8) === 0xF0 && i + 2 < bytes.length && (bytes[i] & 0xC0) === 0x80 && (bytes[i + 1] & 0xC0) === 0x80 && (bytes[i + 2] & 0xC0) === 0x80) {
+            var cp = ((b0 & 0x07) << 18) | ((bytes[i++] & 0x3F) << 12) | ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F);
+            cp -= 0x10000;
+            out.push(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+        } else {
+            out.push(0xFFFD);
+        }
+    }
+    var parts = [];
+    for (var off = 0; off < out.length; off += 8192)
+        parts.push(String.fromCharCode.apply(null, out.slice(off, off + 8192)));
+    return parts.join("");
+}
+
+function decodeTextBase64(data) {
+    if (data === undefined || data === null)
+        return "";
+    if (typeof data !== "string")
+        return String(data);
+    if (data.length === 0)
+        return "";
+    try {
+        return utf8Decode(base64ToBytes(data));
+    } catch (error) {
+        return data;
+    }
+}
+
+// ── Drag-out payload planning ──────────────────────────────────────────────
+
+function planDrag(entry, opts) {
+    opts = opts || {};
+    var maxEntryBytes = opts.maxEntryBytes > 0 ? opts.maxEntryBytes : MAX_ENTRY_BYTES;
+    var rawMax = opts.rawImageMaxBytes > 0 ? opts.rawImageMaxBytes : DEFAULT_DRAG_IMAGE_MAX_BYTES;
+    if (!entry)
+        return { ok: false, error: "No clipboard entry" };
+    if (entry.size > maxEntryBytes)
+        return { ok: false, error: "Entry is larger than the " + formatSize(maxEntryBytes) + " clipboard limit (" + formatSize(entry.size) + ")" };
+    var kind = entry.kind || classifyEntry(entry.mimeType, entry.isImage, entry.altMimeType);
+    if (kind === "files")
+        return { ok: true, kind: "files", needExport: true, needFullEntry: false, includeRawImage: false };
+    if (kind === "image") {
+        var includeRaw = entry.size <= rawMax;
+        return {
+            ok: true,
+            kind: "image",
+            needExport: true,
+            needFullEntry: includeRaw,
+            includeRawImage: includeRaw,
+            skippedRawReason: includeRaw ? "" : "Image is larger than the " + formatSize(rawMax) + " raw drag limit; dragging as a file only"
+        };
+    }
+    return {
+        ok: true,
+        kind: kind === "html" ? "html" : "text",
+        needExport: false,
+        needFullEntry: true,
+        includeRawImage: false
+    };
+}
+
+function buildTextMimeData(entry, fullEntry) {
+    if (!entry || !fullEntry || fullEntry.data === undefined || fullEntry.data === null || fullEntry.data === "")
+        return { mimeData: null, error: "Clipboard entry text could not be loaded" };
+    var primaryBase = baseMime(entry.mimeType || fullEntry.mimeType);
+    var altBase = baseMime(entry.altMimeType || fullEntry.altMimeType);
+    var primaryText = decodeTextBase64(fullEntry.data);
+    var altText = fullEntry.altData ? decodeTextBase64(fullEntry.altData) : "";
+    var plain = "";
+    var html = "";
+    if (primaryBase === "text/html") {
+        html = primaryText;
+        if (altBase === "text/plain")
+            plain = altText;
+    } else {
+        plain = primaryText;
+        if (altBase === "text/html")
+            html = altText;
+    }
+    if (!plain && !html)
+        return { mimeData: null, error: "Clipboard entry has no text to drag" };
+    var text = plain || html;
+    var mimeData = {
+        "text/plain": text,
+        "text/plain;charset=utf-8": text
+    };
+    if (html)
+        mimeData["text/html"] = html;
+    return { mimeData: mimeData, kind: "text" };
+}
+
+function parseUriList(text) {
+    var raw = String(text || "");
+    var lines = raw.split(/\r?\n|\r/);
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (line.length === 0 || line.charAt(0) === "#")
+            continue;
+        out.push(line);
+    }
+    return out;
+}
+
+function pathsFromUriList(text) {
+    var uris = parseUriList(text);
+    var paths = [];
+    for (var i = 0; i < uris.length; i++) {
+        var uri = uris[i];
+        if (uri.slice(0, 7) !== "file://")
+            continue;
+        var path = uri.slice(7);
+        if (path.slice(0, 9).toLowerCase() === "localhost")
+            path = path.slice(9);
+        try {
+            path = decodeURIComponent(path);
+        } catch (error) {}
+        if (path.length > 0)
+            paths.push(path);
+    }
+    return paths;
+}
+
+function urisFromPaths(paths) {
+    var out = [];
+    for (var i = 0; i < paths.length; i++) {
+        var path = String(paths[i] || "");
+        if (!path)
+            continue;
+        out.push("file://" + path.split("/").map(function (part) {
+            return encodeURIComponent(part);
+        }).join("/"));
+    }
+    return out;
+}
+
+function buildFileMimeData(entry, exportInfo) {
+    if (!exportInfo || typeof exportInfo !== "object")
+        return { mimeData: null, error: "Could not export clipboard entry as a file" };
+    var uris = parseUriList(exportInfo.uriList || "");
+    if (uris.length === 0 && exportInfo.fileUrl)
+        uris = [String(exportInfo.fileUrl)];
+    if (uris.length === 0)
+        return { mimeData: null, error: "Clipboard entry did not produce a file to drag" };
+    var uriList = uris.join("\r\n") + "\r\n";
+    var mimeData = {
+        "text/uri-list": uriList,
+        "x-special/gnome-copied-files": "copy\n" + uris.join("\n") + "\n"
+    };
+    if (exportInfo.portalKey)
+        mimeData["application/vnd.portal.filetransfer"] = String(exportInfo.portalKey);
+    return { mimeData: mimeData, kind: "files" };
+}
+
+function buildImageMimeData(entry, exportInfo, fullEntry, opts) {
+    opts = opts || {};
+    var maxEntryBytes = opts.maxEntryBytes > 0 ? opts.maxEntryBytes : MAX_ENTRY_BYTES;
+    var rawMax = opts.rawImageMaxBytes > 0 ? opts.rawImageMaxBytes : DEFAULT_DRAG_IMAGE_MAX_BYTES;
+    if (!entry)
+        return { mimeData: null, error: "No clipboard entry" };
+    if (entry.size > maxEntryBytes)
+        return { mimeData: null, error: "Entry is larger than the " + formatSize(maxEntryBytes) + " clipboard limit (" + formatSize(entry.size) + ")" };
+    var fileBuilt = buildFileMimeData(entry, exportInfo);
+    if (!fileBuilt.mimeData)
+        return fileBuilt;
+    var mimeData = fileBuilt.mimeData;
+    var rawIncluded = false;
+    var skippedRawReason = "";
+    if (entry.size > rawMax) {
+        skippedRawReason = "Image is larger than the " + formatSize(rawMax) + " raw drag limit; dragging as a file only";
+    } else if (fullEntry && fullEntry.data) {
+        try {
+            var buffer = base64ToArrayBuffer(fullEntry.data);
+            if (buffer.byteLength <= rawMax) {
+                var rawMime = baseMime(entry.mimeType || fullEntry.mimeType || "image/png");
+                if (rawMime.indexOf("image/") === 0) {
+                    mimeData[rawMime] = buffer;
+                    rawIncluded = true;
+                }
+            } else {
+                skippedRawReason = "Image is larger than the " + formatSize(rawMax) + " raw drag limit; dragging as a file only";
+            }
+        } catch (error) {
+            skippedRawReason = "Image bytes could not be decoded; dragging as a file only";
+        }
+    } else {
+        skippedRawReason = "Image bytes were not loaded; dragging as a file only";
+    }
+    return {
+        mimeData: mimeData,
+        kind: "image",
+        rawIncluded: rawIncluded,
+        skippedRawReason: skippedRawReason
+    };
+}
+
+// ── Drop-in planning ───────────────────────────────────────────────────────
+
+function planDrop(input, opts) {
+    input = input || {};
+    opts = opts || {};
+    var maxBytes = opts.maxEntryBytes > 0 ? opts.maxEntryBytes : MAX_ENTRY_BYTES;
+    var pinned = input.pinned === true;
+
+    var uris = parseUriList(input.uriList || "");
+    if (uris.length > 0) {
+        var uriList = uris.join("\r\n") + "\r\n";
+        var uriBytes = utf8Encode(uriList);
+        if (uriBytes.length > maxBytes)
+            return { ok: false, error: "Dropped file list is larger than the " + formatSize(maxBytes) + " limit" };
+        return {
+            ok: true,
+            kind: "files",
+            mimeType: "text/uri-list",
+            text: uriList,
+            paths: pathsFromUriList(uriList),
+            pinned: pinned
+        };
+    }
+
+    if (input.imageMime && /^image\//i.test(String(input.imageMime))) {
+        var imageLen = Number(input.imageBytesLength) || 0;
+        if (imageLen <= 0)
+            return { ok: false, error: "Dropped image is empty" };
+        if (imageLen > maxBytes)
+            return { ok: false, error: "Dropped image is larger than the " + formatSize(maxBytes) + " limit (" + formatSize(imageLen) + ")" };
+        return {
+            ok: true,
+            kind: "image",
+            mimeType: String(input.imageMime).toLowerCase(),
+            byteLength: imageLen,
+            pinned: pinned
+        };
+    }
+
+    var text = input.text === undefined || input.text === null ? "" : String(input.text);
+    if (text.length > 0) {
+        var textBytes = utf8Encode(text);
+        if (textBytes.length > maxBytes)
+            return { ok: false, error: "Dropped text is larger than the " + formatSize(maxBytes) + " limit (" + formatSize(textBytes.length) + ")" };
+        return {
+            ok: true,
+            kind: "text",
+            mimeType: "text/plain;charset=utf-8",
+            text: text,
+            byteLength: textBytes.length,
+            pinned: pinned
+        };
+    }
+
+    var html = input.html === undefined || input.html === null ? "" : String(input.html);
+    if (html.length > 0) {
+        var htmlBytes = utf8Encode(html);
+        if (htmlBytes.length > maxBytes)
+            return { ok: false, error: "Dropped HTML is larger than the " + formatSize(maxBytes) + " limit (" + formatSize(htmlBytes.length) + ")" };
+        return {
+            ok: true,
+            kind: "html",
+            mimeType: "text/html",
+            text: html,
+            byteLength: htmlBytes.length,
+            pinned: pinned
+        };
+    }
+
+    return { ok: false, error: "" };
+}
+
+function dropPlanBase64(plan) {
+    if (!plan || !plan.ok || typeof plan.text !== "string")
+        return "";
+    return bytesToBase64(utf8Encode(plan.text));
+}
+
+function entriesFromClipboardState(state) {
+    var out = { pinnedCount: 0, historyCount: 0, revision: 0, current: null };
+    if (!state || typeof state !== "object")
+        return out;
+    out.pinnedCount = Number(state.pinnedCount) || 0;
+    out.historyCount = Number(state.historyCount) || 0;
+    out.revision = Number(state.revision) || 0;
+    out.current = state.current ? normalizeEntry(state.current) : null;
+    return out;
+}

@@ -1,0 +1,27 @@
+{
+    "id": "transferShelf",
+    "name": "Transfer Shelf",
+    "description": "Floating movable clipboard shelf: browse/pin/search DMS clipboard history, drag entries out, and drop files, text or images in.",
+    "version": "1.0.0",
+    "license": "MIT",
+    "author": "Dux local",
+    "type": "composite",
+    "capabilities": [
+        "daemon",
+        "dankbar-widget",
+        "clipboard"
+    ],
+    "components": {
+        "daemon": "./TransferShelfDaemon.qml",
+        "widget": "./TransferShelfWidget.qml"
+    },
+    "settings": "./TransferShelfSettings.qml",
+    "icon": "content_paste",
+    "requires_dms": ">=2.0.0",
+    "dependencies": [],
+    "permissions": [
+        "settings_read",
+        "settings_write",
+        "process"
+    ]
+}

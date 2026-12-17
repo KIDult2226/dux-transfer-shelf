@@ -1,0 +1,134 @@
+# Transfer Shelf (`transferShelf`)
+
+A light Dux composite plugin: a floating, movable clipboard sidebar backed by the **built-in DMS clipboard**. It lists text, HTML, files (`text/uri-list`) and images; pins/deletes/searches history; copies and optionally sends the paste keystroke; drags entries out with real MIME payloads; and accepts dropped text, HTML, files/URIs and images (normal or pinned drop zone).
+
+No new clipboard daemon, database, or history format is introduced. No `cliphist` / `whist` / `wl-copy` legacy paths are used.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `plugin.json` | Composite manifest: daemon + widget + settings, id `transferShelf`, requires DMS ≥ 2.0.0, permissions `settings_read`, `settings_write`, `process` |
+| `TransferShelfDaemon.qml` | Per-screen `PanelWindow` instances (full-output transparent layer-shell overlay), IPC (`transferShelf`), shared open/active-screen/collapsed state via `PluginService` global vars |
+| `TransferShelfPanel.qml` | Sidebar UI, input mask/blur region, position persist/clamp, clipboard data layer, drag-out, drop-in, image thumbnail queue |
+| `TransferShelfEntry.qml` | Entry row: preview/thumbnail, copy/pin/delete buttons, click copy(+paste), 250 ms long-press drag-out |
+| `TransferShelfIconButton.qml` | Small Dux-token icon button |
+| `TransferShelfWidget.qml` | Bar/dock pill that toggles the shelf |
+| `TransferShelfSettings.qml` | Plugin settings UI |
+| `transfer-logic.js` | Pure logic (entry normalization, MIME drag/drop planning, limits, base64/UTF-8, position math) used by QML and Node tests |
+| `tests/` | Node unit tests, QML JS loader, `qmllint` check script |
+
+## Install / enable
+
+This repository is the plugin directory. Copy/symlink it into the DMS plugins directory and enable it in **Settings → Plugins**:
+
+```bash
+# copy (example)
+cp -r /home/kidult226/projects/dux-transfer-shelf ~/.config/dms/plugins/transferShelf
+# or symlink while developing
+ln -s /home/kidult226/projects/dux-transfer-shelf ~/.config/dms/plugins/transferShelf
+```
+
+Then enable **Transfer Shelf** in **Settings → Plugins** (composite plugins are not auto-loaded). Add the bar pill from the DankBar widget picker if desired. The daemon loads the panels; no restart of DMS is required when using the plugin manager, but a shell relogin is the safe fallback after first install.
+
+The plugin reads DMS's existing clipboard settings (you already configured `maxHistory=100`, `maxEntrySize=52428800` = 50 MiB). `maxPinned` remains whatever the DMS clipboard config says (default 25); the backend error is parsed and shown as `Maximum pinned entries reached (N)`.
+
+## niri layer rule (blur)
+
+The panel uses the stable layer namespace `dms-transferShelf-panel` on the overlay layer with `exclusionMode: Ignore`. The input mask covers only the expanded sidebar card (or the collapsed edge handle) and `BackgroundEffect.blurRegion` covers only the sidebar card rectangle. To let niri blur this layer:
+
+```kdl
+layer-rule {
+    match namespace="^dms-transferShelf-panel$"
+    background-effect {
+        blur true
+    }
+}
+```
+
+If your niri config uses the older `layer-rule` syntax or a compositor without `ext-background-effect-v1`, blur simply stays off; the sidebar remains usable.
+
+## IPC
+
+Target `transferShelf` (via `dms ipc call`):
+
+```bash
+dms ipc call transferShelf open       # open on the focused screen
+dms ipc call transferShelf close      # close
+dms ipc call transferShelf toggle     # toggle
+dms ipc call transferShelf collapse   # collapse to edge handle
+dms ipc call transferShelf expand     # expand from collapsed handle
+dms ipc call transferShelf state      # JSON: open, activeScreen, collapsed, screens
+```
+
+The bar widget pill toggles the same state. The collapsed edge handle expands on click/tap. `open` remains active on the screen where it was opened; switching active screen while closed is done by the next `open`/widget click (which picks the focused screen).
+
+## Keyboard / mouse / touch usage
+
+- **Open/close**: IPC, bar pill, or the header collapse button (collapses to the edge handle; clicking the handle expands).
+- **Move**: drag the header (title/drag-indicator area) with mouse or touch. Position is clamped to the screen and persisted per screen as normalized coordinates (`position.<screenName>` via `PluginService.savePluginData`), so it survives resolution changes.
+- **Search**: click the search icon; the search session temporarily switches the layer to `WlrKeyboardFocus.Exclusive` so niri focuses the mapped surface immediately (a mapped layer switching None -> OnDemand does not get focus until another press). While searching, the layer mask becomes full-output and an outside click closes the search, restoring app focus. Escape closes/clears search; Enter refreshes. Normal mode is `WlrKeyboardFocus.None`, so clicking/copying entries does not steal the focused application's keyboard. Focus is released before sending the paste keystroke, and pasting is skipped when copy-only is enabled or when the backend reports paste support unavailable.
+- **Click entry**: `clipboard.copyEntry` then `ClipboardService.sendPasteKeystroke()` (Ctrl+V, terminal uses Ctrl+Shift+V via DMS) unless **Copy only** is on. Action buttons on each row: pin/unpin, copy-only, delete. Pin limit errors from the DMS backend are shown clearly.
+- **Drag out**: hold an entry for 250 ms (configurable) with mouse or touch, then drag. A thumb/text ghost follows the pointer; only `Qt.CopyAction` is offered. Payloads:
+  - text/HTML: `text/plain`, `text/plain;charset=utf-8`, and `text/html` when present (HTML may be primary or `altData` from the DMS entry);
+  - files: `text/uri-list`, `x-special/gnome-copied-files` (`copy` only), and `application/vnd.portal.filetransfer` from `clipboard.exportEntryFile`;
+  - images: the exported temp file URI payload plus raw `image/<mime>` bytes (ArrayBuffer decoded from `getEntry` base64) while the entry size is ≤ **Raw image drag limit** (default 16 MiB). Larger images drag as files only and report why.
+- **Drop in**: drop onto the sidebar to store; drop onto the **Pinned** tab zone (or while the Pinned tab is active) to store and pin. Accepted: text/plain (+utf8), text/html, text/uri-list/URLs, image/png and other `image/*` via `getDataAsString` / `getDataAsArrayBuffer`.
+  - text/HTML/URI-list without local files → `clipboard.store` (or `clipboard.import` with `pinned:true`);
+  - local file URIs → `clipboard.copyFile` with `cut:false` (copy only), then pin newest if dropped on pinned zone;
+  - raw image → `dms cl copy -t <mime>` with bytes on stdin (quits after the server owns the selection), then pin newest if pinned zone.
+  - 50 MiB guard matches DMS `maxEntrySize`; over-limit payloads show an error and are not stored.
+
+## Keyboard focus choice / Niri trusted input
+
+`virtualKeyboard` uses `NiriTrustedInput.qml` because it must keep the *application's* text focus while injecting keys. Transfer Shelf does not type into the application: in normal mode it uses `WlrKeyboardFocus.None` (so app focus is untouched), and only during the explicit search session switches to `WlrKeyboardFocus.Exclusive` (full-output mask + outside click to close). Therefore no trusted-input-layer IPC is needed and the plugin works on any layer-shell compositor; no extra niri fork capability is required.
+
+## Settings
+
+Stored in plugin settings (`PluginService` / `settings.json`):
+
+- **Sidebar width** (default 360 px, 260–640)
+- **Sidebar height** (default 600 px, 320–1000)
+- **Screen margin** (default 16 px, 0–64)
+- **Copy only** (default off) — never send paste keystroke
+- **Drag long-press threshold** (default 250 ms, 150–700)
+- **Raw image drag limit** (default 16 MiB, 1–50 MiB)
+
+## Data layer / API used
+
+Built-in DMS clipboard requests only (`DMSService.sendRequest`):
+
+- `clipboard.search` (`pinned`, `query`, `limit`, `offset`, `type`) — recents + pinned lists
+- `clipboard.getState` + `clipboard` subscription — counts refresh; subscription added via `DMSService.addSubscription("clipboard")`
+- `clipboard.getEntry` — on-demand full entry (text/HTML drag, raw image bytes within limit)
+- `clipboard.exportEntryFile` — lazy image thumbnails/drag files/portal key
+- `clipboard.copyEntry`, `clipboard.pinEntry`, `clipboard.unpinEntry`, `clipboard.deleteEntry`
+- `clipboard.store`, `clipboard.import`, `clipboard.copyFile`
+- `clipboard.pasteSupported` and `ClipboardService.sendPasteKeystroke()` (`clipboard.sendPaste`)
+
+Images are never bulk-decoded from base64 JSON: thumbnails use `exportEntryFile` temp-file URLs with at most 2 concurrent requests; base64 is decoded only on demand for one dragged image within the raw-size threshold.
+
+## Tests / validation
+
+```bash
+cd /home/kidult226/projects/dux-transfer-shelf
+node --test tests/transfer-logic.test.mjs
+bash tests/lint-qml.sh
+```
+
+The lint script uses the same Quickshell VFS/import paths that DMS uses (`.qmlls.ini` of the local Dux checkout). If the VFS is absent, it warns and falls back to the installed `/usr/share/dux-qt-base/qml` and Qt QML paths. `qmllint` reports one baseline warning for `PanelWindow` ("Type PanelWindow is not creatable") because Quickshell's qmltypes marks the C++ wrapper non-creatable for static tooling; the same pattern is used by in-tree Dux panels and `virtualKeyboard`.
+
+Tests cover manifest/component wiring, absence of legacy clipboard backends, entry normalization, 50 MiB limits, base64/UTF-8 round trips, drag MIME planning (text/html/files/images + raw threshold), URI list/path parsing, drop priority/limits, pinned-limit error parsing, and position clamping/normalization.
+
+## Known limits / risks
+
+- **X11 drag targets** require the `xwayland-satellite` XDND bridge (Wayland data-device drags do not reach X11 windows otherwise).
+- **Android / remote drag** is not implemented; this is a host-side Dux plugin using DMS clipboard history.
+- **Clipboard backend is DMS built-in only** (no cliphist/whist fallback). If the DMS clipboard capability is absent or tracking is disabled, the shelf shows an unavailable/error message.
+- **HTML storage depends on the DMS backend**: the built-in clipboard stores one primary MIME per entry (plus an alternate text MIME for images). `text/html` is shown/dragged when the entry's `mimeType` is `text/html` or its `altMimeType` is `text/html`; when an app offers both `text/plain` and `text/html`, DMS may keep only the preferred plain text.
+- **50 MiB `maxEntrySize`**: DMS enforces this on store/import; the plugin also guards before sending. Text/base64 payloads near the limit are large JSON socket messages and may pause briefly while serializing.
+- **Raw image drag bytes** are decoded synchronously in QML JS on the UI thread for a single image up to the configured limit (default 16 MiB). Raise the limit with care.
+- **Pinned drops on files/images** pin the newest unpinned entry after the copy completes; a concurrent clipboard change at that exact moment could target the wrong newest entry.
+- **`dms cl copy -t <mime>`** is invoked via `Process` with stdin; if the `dms` CLI is unavailable in the shell's `PATH`, raw image drops fail with the process exit error (text/files still use the socket).
+- **Per-screen active window**: only one screen hosts the open shelf at a time (the focused screen when opened); each screen has its own saved normalized position.
+- Not yet validated on a live device/session from this workspace (no DMS restart, no running-session config changes, no device connection were performed here); validation performed: Node tests + `qmllint`.

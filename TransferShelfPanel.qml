@@ -38,6 +38,8 @@ PanelWindow {
     property int settingEdgeHandleWidth: 30
     property int settingEdgeHandleHeight: 112
     property int settingEdgeHandleOffset: 0
+    property string settingEdgeHandleSide: "auto"
+    property int settingEdgeHandleVertical: 50
     property color settingEdgeHandleColor: Theme.primary
     property real settingEdgeHandleOpacity: 0.85
     property bool copyOnly: false
@@ -89,7 +91,8 @@ PanelWindow {
     readonly property real handleSwipeThreshold: Logic.edgeHandleSwipeThreshold(shelf.cardW)
     readonly property real handleSwipeRevealDistance: Math.max(104, Math.min(220, shelf.cardW * 0.4))
     readonly property real handleFollowLimit: Math.max(96, Math.min(150, shelf.cardW * 0.35))
-    readonly property real handleVisualX: shelf.handleX + (shelf.cardOnLeftHalf ? shelf.handleSlide : -shelf.handleSlide)
+    readonly property bool handleOnLeft: Logic.edgeHandleOnLeft(shelf.settingEdgeHandleSide, shelf.cardOnLeftHalf)
+    readonly property real handleVisualX: shelf.handleX + (shelf.handleOnLeft ? shelf.handleSlide : -shelf.handleSlide)
     readonly property real cardShiftX: (1 - shelf.cardReveal) * (shelf.cardOnLeftHalf ? -1 : 1) * Math.min(132, shelf.cardW * 0.42)
     readonly property real expandedX: shelf.posX + shelf.cardShiftX
     readonly property real cardVisualX: shelf.expandedX * (1 - shelf.peekReveal) + shelf.peekX * shelf.peekReveal
@@ -109,12 +112,12 @@ PanelWindow {
         NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
     }
     Behavior on handleSlide {
-        enabled: !shelf.handleDragging && !Theme.reduceMotion
-        NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: shelf.handleDragging ? 70 : 190; easing.type: Easing.OutCubic }
     }
     Behavior on handleSwipeProgress {
-        enabled: !shelf.handleDragging && !Theme.reduceMotion
-        NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: shelf.handleDragging ? 90 : 230; easing.type: Easing.OutCubic }
     }
     onPanelExpandedChanged: shelf.panelReveal = shelf.panelExpanded ? 1 : 0
     onExternalDragPeekActiveChanged: shelf.peekReveal = shelf.externalDragPeekActive ? 1 : 0
@@ -140,14 +143,9 @@ PanelWindow {
     // The panel is an Overlay layer and registers its input region for the
     // handle/card; on patched niri that layer owns edge touches, so the handle
     // stays flush with the screen edge instead of adding an inset.
-    readonly property real handleX: Logic.edgeHandleX(shelf.screenW, shelf.handleWidth, shelf.cardOnLeftHalf, shelf.settingEdgeHandleOffset)
+    readonly property real handleX: Logic.edgeHandleX(shelf.screenW, shelf.handleWidth, shelf.handleOnLeft, shelf.settingEdgeHandleOffset)
 
-    readonly property real handleY: {
-        const margin = Math.max(0, shelf.settingMargin);
-        const center = shelf.posY + shelf.cardH / 2 - shelf.handleHeight / 2;
-        const maxY = Math.max(margin, shelf.screenH - shelf.handleHeight - margin);
-        return Math.round(Math.max(margin, Math.min(maxY, center)));
-    }
+    readonly property real handleY: Logic.edgeHandleY(shelf.screenH, shelf.handleHeight, shelf.settingEdgeHandleVertical)
 
     // ── Clipboard state ─────────────────────────────────────────────────────
     readonly property bool connected: DMSService.isConnected === true
@@ -224,6 +222,10 @@ PanelWindow {
         shelf.settingEdgeHandleWidth = Math.max(12, Math.min(64, Number(load("edgeHandleWidth", 30)) || 30));
         shelf.settingEdgeHandleHeight = Math.max(48, Math.min(320, Number(load("edgeHandleHeight", 112)) || 112));
         shelf.settingEdgeHandleOffset = Math.max(0, Math.min(64, Number(load("edgeHandleOffset", 0)) || 0));
+        const handleSide = String(load("edgeHandleSide", "auto")).trim().toLowerCase();
+        shelf.settingEdgeHandleSide = (handleSide === "left" || handleSide === "right") ? handleSide : "auto";
+        const handleVertical = Number(load("edgeHandleVertical", 50));
+        shelf.settingEdgeHandleVertical = Math.round(Math.max(0, Math.min(100, Number.isFinite(handleVertical) ? handleVertical : 50)));
         const edgeOpacity = Number(load("edgeHandleOpacity", 85));
         shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
         const edgeColor = load("edgeHandleColor", "");
@@ -366,10 +368,29 @@ PanelWindow {
         }
     }
 
+    function alignShelfToPinnedHandleSide() {
+        if (!shelf.posReady || !shelf.hasUsableScreen() || shelf.previewMode)
+            return;
+        if (shelf.settingEdgeHandleSide !== "left" && shelf.settingEdgeHandleSide !== "right")
+            return;
+        const targetLeft = shelf.settingEdgeHandleSide === "left";
+        if (shelf.cardOnLeftHalf === targetLeft)
+            return;
+        const targetX = targetLeft ? shelf.settingMargin : shelf.screenW - shelf.settingMargin - shelf.cardW;
+        const p = Logic.clampPosition(targetX, shelf.posY, shelf.cardW, shelf.cardH, shelf.screenW, shelf.screenH, shelf.settingMargin);
+        if (Math.abs(p.x - shelf.posX) <= 0.5)
+            return;
+        shelf.posX = p.x;
+        shelf.posY = p.y;
+        shelf.syncCardSide();
+        shelf.persistPosition();
+    }
+
     function openShelfFromHandle() {
         if (!shelf.daemon)
             return;
         shelf.handleDropHover = false;
+        shelf.alignShelfToPinnedHandleSide();
         if (shelf.panelOpen && shelf.collapsed) {
             shelf.daemon.setCollapsed(false);
             return;
@@ -1225,7 +1246,7 @@ PanelWindow {
         DIcon {
             id: handleIcon
             anchors.centerIn: parent
-            name: shelf.handleDropHover ? "download" : (shelf.cardOnLeftHalf ? "chevron_right" : "chevron_left")
+            name: shelf.handleDropHover ? "download" : (shelf.handleOnLeft ? "chevron_right" : "chevron_left")
             size: Math.min(24, Math.max(16, shelf.handleWidth - 10))
             color: shelf.handleForeground
             scale: shelf.handleDropHover ? 1.12 : 1
@@ -1244,7 +1265,7 @@ PanelWindow {
                 target: handleIconShift
                 property: "x"
                 from: 0
-                to: shelf.cardOnLeftHalf ? 3 : -3
+                to: shelf.handleOnLeft ? 3 : -3
                 duration: 520
                 easing.type: Easing.InOutSine
             }
@@ -1277,6 +1298,7 @@ PanelWindow {
             onActiveChanged: {
                 if (active) {
                     interrupted = false;
+                    shelf.alignShelfToPinnedHandleSide();
                     shelf.handleDragging = true;
                     shelf.handleDragStartSceneX = point.scenePosition.x;
                     shelf.handleDragInward = 0;
@@ -1295,7 +1317,7 @@ PanelWindow {
                 }
                 const inward = shelf.handleDragInward;
                 const velocity = point.velocity ? point.velocity.x : 0;
-                const inwardVelocity = shelf.cardOnLeftHalf ? velocity : -velocity;
+                const inwardVelocity = shelf.handleOnLeft ? velocity : -velocity;
                 const accepted = inward >= shelf.handleSwipeThreshold
                     || (inward >= shelf.handleSwipeThreshold * 0.6 && inwardVelocity >= 900);
                 shelf.handleSlide = 0;
@@ -1318,12 +1340,15 @@ PanelWindow {
                 if (!active || !shelf.handleDragging)
                     return;
                 const dx = point.scenePosition.x - shelf.handleDragStartSceneX;
-                const inward = Math.max(0, shelf.cardOnLeftHalf ? dx : -dx);
-                shelf.handleDragInward = inward;
-                // Track the finger 1:1 across the pull distance; as the shelf
-                // preview takes over the handle drifts in and fades into it.
-                shelf.handleSlide = Math.min(inward, shelf.handleFollowLimit);
-                shelf.handleSwipeProgress = Math.max(0, Math.min(1, inward / shelf.handleSwipeRevealDistance));
+                const inward = Math.max(0, shelf.handleOnLeft ? dx : -dx);
+                // Latch the furthest inward distance for this gesture. Finger
+                // tremor or the coordinate jump on lift must not retract the
+                // preview and then re-expand it on release; the smoothed peak
+                // drives the handle and shelf animation monotonically.
+                const peak = Math.max(shelf.handleDragInward, inward);
+                shelf.handleDragInward = peak;
+                shelf.handleSlide = Math.min(peak, shelf.handleFollowLimit);
+                shelf.handleSwipeProgress = Math.max(0, Math.min(1, peak / shelf.handleSwipeRevealDistance));
             }
         }
 

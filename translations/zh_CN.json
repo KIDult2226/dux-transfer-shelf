@@ -241,5 +241,26 @@
   },
   "Shelf %1 × %2 px · Handle W%3 L%4 · Edge offset %5 px · Opacity %6%": {
     "Shelf %1 × %2 px · Handle W%3 L%4 · Edge offset %5 px · Opacity %6%": "中转站 %1 × %2 px · 呼出柄 宽%3 长%4 · 距边缘 %5 px · 不透明度 %6%"
+  },
+  "Handle side": {
+    "Handle side": "呼出柄所在侧"
+  },
+  "Choose which screen edge shows the closed handle. Follow shelf side moves it with the shelf card; Left or Right pins it to that edge. Opening from a pinned handle aligns the shelf to that side.": {
+    "Choose which screen edge shows the closed handle. Follow shelf side moves it with the shelf card; Left or Right pins it to that edge. Opening from a pinned handle aligns the shelf to that side.": "选择关闭状态下呼出柄显示在屏幕哪一侧。跟随中转站会随卡片移动;左侧或右侧会固定在该边缘;从固定侧呼出柄打开时,中转站会对齐到该侧。"
+  },
+  "Follow shelf side": {
+    "Follow shelf side": "跟随中转站侧"
+  },
+  "Left": {
+    "Left": "左侧"
+  },
+  "Right": {
+    "Right": "右侧"
+  },
+  "Handle vertical position": {
+    "Handle vertical position": "呼出柄垂直位置"
+  },
+  "0% is the top edge, 50% the center, 100% the bottom edge. Moves the closed handle independently of the shelf card.": {
+    "0% is the top edge, 50% the center, 100% the bottom edge. Moves the closed handle independently of the shelf card.": "0% 为屏幕顶部,50% 居中,100% 为屏幕底部;关闭状态下呼出柄可独立于中转站卡片调整高度位置。"
   }
 }

@@ -104,6 +104,30 @@ function edgeHandleX(screenW, handleW, onLeftHalf, edgeOffset) {
 	return onLeftHalf ? Math.min(maxX, offset) : Math.max(0, maxX - offset);
 }
 
+// Resolve the handle side setting. "auto" follows the shelf card side, while
+// "left"/"right" pin the closed handle to that physical edge.
+function edgeHandleOnLeft(sideSetting, cardOnLeftHalf) {
+	var side = String(sideSetting === undefined || sideSetting === null ? "auto" : sideSetting).trim().toLowerCase();
+	if (side === "left")
+		return true;
+	if (side === "right")
+		return false;
+	return cardOnLeftHalf === true;
+}
+
+// Map a 0..100 vertical handle position to the screen-edge travel range.
+// 0% is the top edge, 50% the center and 100% the bottom edge.
+function edgeHandleY(screenH, handleH, verticalPercent) {
+	var sh = Math.max(0, Number(screenH) || 0);
+	var hh = Math.max(0, Number(handleH) || 0);
+	var maxY = Math.max(0, sh - hh);
+	var pct = Number(verticalPercent);
+	if (!Number.isFinite(pct))
+		pct = 50;
+	pct = clamp(pct, 0, 100);
+	return Math.round(maxY * pct / 100);
+}
+
 // Swipe distance needed to summon/expand the shelf from its edge handle.
 function edgeHandleSwipeThreshold(cardWidth) {
     var width = Number(cardWidth);

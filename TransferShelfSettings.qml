@@ -176,8 +176,11 @@ PluginSettings {
                 id: previewHandle
                 width: Math.max(5, edgeWidthSlider.value * previewScreen.frameScale)
                 height: Math.max(18, edgeHeightSlider.value * previewScreen.frameScale)
-                x: Math.max(0, previewScreen.width - width - Math.max(0, edgeOffsetSlider.value * previewScreen.frameScale))
-                y: Math.max(2, Math.min(previewScreen.height - height - 2, (previewScreen.height - height) / 2 + previewCard.y * 0.18))
+                x: edgeSideSetting.value === "left"
+                    ? Math.min(Math.max(0, previewScreen.width - width), Math.max(0, edgeOffsetSlider.value * previewScreen.frameScale))
+                    : Math.max(0, previewScreen.width - width - Math.max(0, edgeOffsetSlider.value * previewScreen.frameScale))
+                y: Math.max(2, Math.min(previewScreen.height - height - 2,
+                    2 + Math.max(0, previewScreen.height - height - 4) * edgeVerticalSlider.value / 100))
                 radius: Math.min(width, height) / 2
                 color: Theme.withAlpha(edgeColorSetting.value, edgeOpacitySlider.value / 100)
                 border.width: 1
@@ -246,6 +249,39 @@ PluginSettings {
         label: I18n.trFor("transferShelf", "Screen-edge swipe handle")
         description: I18n.trFor("transferShelf", "Keep a handle on the screen edge when the shelf is closed or collapsed. Click it or swipe inward to open the shelf; drag text, files or images onto it to spring-open and store.")
         defaultValue: true
+    }
+
+    SelectionSetting {
+        id: edgeSideSetting
+        settingKey: "edgeHandleSide"
+        label: I18n.trFor("transferShelf", "Handle side")
+        description: I18n.trFor("transferShelf", "Choose which screen edge shows the closed handle. Follow shelf side moves it with the shelf card; Left or Right pins it to that edge. Opening from a pinned handle aligns the shelf to that side.")
+        defaultValue: "auto"
+        options: [
+            {
+                "value": "auto",
+                "label": I18n.trFor("transferShelf", "Follow shelf side")
+            },
+            {
+                "value": "left",
+                "label": I18n.trFor("transferShelf", "Left")
+            },
+            {
+                "value": "right",
+                "label": I18n.trFor("transferShelf", "Right")
+            }
+        ]
+    }
+
+    SliderSetting {
+        id: edgeVerticalSlider
+        settingKey: "edgeHandleVertical"
+        label: I18n.trFor("transferShelf", "Handle vertical position")
+        description: I18n.trFor("transferShelf", "0% is the top edge, 50% the center, 100% the bottom edge. Moves the closed handle independently of the shelf card.")
+        defaultValue: 50
+        minimum: 0
+        maximum: 100
+        unit: " %"
     }
 
     SliderSetting {

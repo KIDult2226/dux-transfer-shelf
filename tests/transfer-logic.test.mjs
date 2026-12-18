@@ -17,6 +17,8 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "defaultPosition",
     "positionKey",
     "edgeHandleX",
+    "edgeHandleOnLeft",
+    "edgeHandleY",
     "edgeHandleSwipeThreshold",
     "classifyEntry",
     "normalizeEntry",
@@ -529,4 +531,24 @@ test("edge handle stays flush by default and supports a bounded edge offset", ()
     assert.equal(Logic.edgeHandleX(60, 30, false, 48), 0);
     assert.equal(Logic.edgeHandleX(20, 30, true), 0);
     assert.equal(Logic.edgeHandleX(20, 30, false), 0);
+});
+
+test("edge handle side follows the shelf or pins to either screen edge", () => {
+    assert.equal(Logic.edgeHandleOnLeft("auto", true), true);
+    assert.equal(Logic.edgeHandleOnLeft("auto", false), false);
+    assert.equal(Logic.edgeHandleOnLeft("left", false), true);
+    assert.equal(Logic.edgeHandleOnLeft("right", true), false);
+    assert.equal(Logic.edgeHandleOnLeft(" LEFT ", false), true);
+    assert.equal(Logic.edgeHandleOnLeft("", true), true);
+});
+
+test("edge handle vertical position covers the top-to-bottom travel range", () => {
+    assert.equal(Logic.edgeHandleY(800, 112, 0), 0);
+    assert.equal(Logic.edgeHandleY(800, 112, 25), 172);
+    assert.equal(Logic.edgeHandleY(800, 112, 50), 344);
+    assert.equal(Logic.edgeHandleY(800, 112, 100), 688);
+    assert.equal(Logic.edgeHandleY(800, 112, 150), 688);
+    assert.equal(Logic.edgeHandleY(800, 112, -20), 0);
+    assert.equal(Logic.edgeHandleY(100, 112, 50), 0);
+    assert.equal(Logic.edgeHandleY(800, 112, NaN), 344);
 });

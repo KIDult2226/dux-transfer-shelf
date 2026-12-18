@@ -9,78 +9,61 @@ import qs.Modules.Plugins
 PluginComponent {
     id: root
 
-    readonly property var clipboardPopoutLoader: PopoutService.clipboardHistoryPopoutLoader
-    readonly property var clipboardPopout: PopoutService.clipboardHistoryPopout
-    property bool _pendingClipboardPopout: false
+    layerNamespacePlugin: "transferShelf"
+    readonly property bool shelfPopoutOpen: shelfPopout.shouldBeVisible === true
 
-    function showClipboardPopout(popout) {
-        if (!popout || !root.surfaceLive || typeof popout.setTriggerPosition !== "function")
+    function showShelfPopout() {
+        if (!root.surfaceLive)
             return false;
-        // pillAnchor() resolves this widget's real bar/dock position (top bars
-        // open downward, bottom docks upward). DPopout's own
-        // naturalPopoutAnchor would re-anchor popout-mode configs elsewhere
-        // (notably a dock widget to the primary bar), so strip only that flag
-        // while keeping the exact anchor geometry and position/thickness/gaps
-        // used by the standard popout animation.
+        // pillAnchor() gives this widget's real bar/dock position. Strip the
+        // host's widgetExpansion flag only for this positioning call so
+        // DPopout keeps that geometry instead of re-anchoring a dock widget
+        // to the primary bar; top bars then open downward and docks upward.
         const anchor = root.pillAnchor();
         if (!anchor || !anchor.trigger || !anchor.screen)
             return false;
         const anchorConfig = Object.assign({}, anchor.config || {});
         delete anchorConfig.widgetExpansion;
-        popout.setTriggerPosition(anchor.trigger.x, anchor.trigger.y, anchor.trigger.width,
+        shelfPopout.setTriggerPosition(anchor.trigger.x, anchor.trigger.y, anchor.trigger.width,
             anchor.section || root.section || "center", anchor.screen,
             anchor.position, anchor.thickness, anchor.spacing, anchorConfig, root);
-        PopoutManager.requestPopout(popout, undefined, "transferShelf:clipboard:" + root.popoutTriggerId);
+        PopoutManager.requestPopout(shelfPopout, undefined, "transferShelf:shelf:" + root.popoutTriggerId);
         return true;
     }
 
-    function toggleClipboardPopout() {
-        const loader = PopoutService.clipboardHistoryPopoutLoader;
-        if (!loader)
-            return false;
-        if (!loader.item) {
-            root._pendingClipboardPopout = true;
-            loader.active = true;
-            Qt.callLater(function () {
-                if (!root._pendingClipboardPopout || !loader.item)
-                    return;
-                root._pendingClipboardPopout = false;
-                root.showClipboardPopout(loader.item);
-            });
-            return true;
-        }
-        root._pendingClipboardPopout = false;
-        return root.showClipboardPopout(loader.item);
+    function toggleShelfPopout() {
+        root.showShelfPopout();
     }
 
-    onSurfaceContextChanged: {
-        if (surfaceContext && PopoutService.clipboardHistoryPopoutLoader)
-            PopoutService.prewarm(PopoutService.clipboardHistoryPopoutLoader);
-    }
-
-    Component.onCompleted: {
-        if (surfaceContext && PopoutService.clipboardHistoryPopoutLoader)
-            PopoutService.prewarm(PopoutService.clipboardHistoryPopoutLoader);
-    }
-
-    Component.onDestruction: root._pendingClipboardPopout = false
-
-    Connections {
-        target: root.clipboardPopoutLoader
-
-        function onItemChanged() {
-            const loader = root.clipboardPopoutLoader;
-            if (!root._pendingClipboardPopout || !loader || !loader.item)
-                return;
-            root._pendingClipboardPopout = false;
-            root.showClipboardPopout(loader.item);
-        }
+    function closeShelfPopout() {
+        if (shelfPopout.shouldBeVisible)
+            shelfPopout.close();
     }
 
     pillIcon: "content_paste"
-    pillActive: root.clipboardPopout ? root.clipboardPopout.shouldBeVisible === true : false
+    pillActive: root.shelfPopoutOpen
 
     pillClickAction: () => {
-        root.toggleClipboardPopout();
+        root.toggleShelfPopout();
+    }
+
+    // Transfer Shelf rendered as an anchored DPopout (standard popout surface,
+    // blur, motion and outside-click dismissal) instead of the side overlay.
+    PluginPopout {
+        id: shelfPopout
+        pluginId: root.pluginId
+        contentWidth: 430
+        contentHeight: 560
+        pluginContent: shelfPopupComponent
+    }
+
+    Component {
+        id: shelfPopupComponent
+
+        TransferShelfPopup {
+            popupOpen: root.shelfPopoutOpen
+            pluginId: root.pluginId
+            onCloseRequested: root.closeShelfPopout()
+        }
     }
 }

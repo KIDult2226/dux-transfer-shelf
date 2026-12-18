@@ -1,0 +1,1140 @@
+import QtQuick
+import Quickshell.Io
+import qs.Common
+import qs.Services
+import qs.Widgets
+import qs.DCommon.Widgets
+import "transfer-logic.js" as Logic
+
+// Transfer Shelf content rendered inside the widget's DPopout (bar/dock pure
+// Transfer Shelf popout). It mirrors the sidebar's data actions and entry cards
+// while letting DPopout provide the native anchored surface and animation.
+FocusScope {
+    id: root
+
+    property bool popupOpen: false
+    property string pluginId: "transferShelf"
+    signal closeRequested
+
+    readonly property int maxEntryBytes: Logic.MAX_ENTRY_BYTES
+    readonly property int maxConcurrentImageLoads: 2
+    readonly property real rowWidth: Math.max(0, width - Theme.spacingS * 2)
+    readonly property real imageHeightLimit: Math.max(60, Math.min(400, Number(imageMaxHeight) || 180))
+
+    property int dragImageMaxMiB: 16
+    property int longPressMs: Logic.DEFAULT_LONG_PRESS_MS
+    property int imageMaxHeight: 180
+    property bool copyOnly: false
+    readonly property int rawImageMaxBytes: Math.max(1, root.dragImageMaxMiB) * 1024 * 1024
+
+    readonly property bool connected: DMSService.isConnected === true
+    readonly property bool clipboardCapable: {
+        const caps = DMSService.capabilities || [];
+        return caps.length === 0 || caps.indexOf("clipboard") !== -1;
+    }
+    readonly property bool clipboardAvailable: root.connected && root.clipboardCapable
+
+    property bool pasteSupported: false
+    property int pinnedCount: 0
+    property int historyCount: 0
+    property bool loading: false
+    property string errorMessage: ""
+    property string noticeText: ""
+    property var recents: []
+    property var pinnedEntries: []
+    property int recentsTotal: 0
+    property string searchText: ""
+    property string activeTab: "recents"
+    property bool dropHover: false
+    property bool pinnedDropHover: false
+    property bool busyImport: false
+    property bool dragInProgress: false
+    property int activeImageLoads: 0
+    property var imageQueue: []
+    property var imagePending: ({})
+    property var imageThumbCache: ({})
+    property int _fetchSeq: 0
+    property string dragGhostPreview: ""
+    property string dragGhostImage: ""
+    property bool dragGhostIsImage: false
+
+    readonly property var currentEntries: root.activeTab === "pinned" ? root.pinnedEntries : root.recents
+    readonly property string statusText: {
+        if (root.errorMessage.length > 0)
+            return root.errorMessage;
+        if (root.noticeText.length > 0)
+            return root.noticeText;
+        if (!root.connected)
+            return I18n.trFor("transferShelf", "Clipboard service is not connected");
+        if (!root.clipboardCapable)
+            return I18n.trFor("transferShelf", "DMS clipboard backend is unavailable");
+        if (root.busyImport)
+            return I18n.trFor("transferShelf", "Importing dropped content…");
+        if (root.loading && root.currentEntries.length === 0)
+            return I18n.trFor("transferShelf", "Loading…");
+        if (root.currentEntries.length === 0) {
+            if (root.searchText.trim().length > 0)
+                return I18n.trFor("transferShelf", "No matching entries");
+            return root.activeTab === "pinned"
+                ? I18n.trFor("transferShelf", "No pinned items")
+                : I18n.trFor("transferShelf", "Clipboard history is empty");
+        }
+        if (root.copyOnly || !root.pasteSupported)
+            return I18n.trFor("transferShelf", "Click to copy · Long-press to drag · Drop here to store");
+        return I18n.trFor("transferShelf", "Click to copy + paste · Long-press to drag · Drop here to store");
+    }
+
+    implicitWidth: 400
+    implicitHeight: 560
+    width: parent ? parent.width : implicitWidth
+    height: implicitHeight
+    focus: true
+    Accessible.name: I18n.trFor("transferShelf", "Transfer Shelf")
+
+    Keys.onEscapePressed: event => {
+        root.closeRequested();
+        event.accepted = true;
+    }
+
+    function reloadSettings() {
+        const load = function (key, fallback) {
+            const value = PluginService.loadPluginData(root.pluginId, key, fallback);
+            return value === undefined || value === null ? fallback : value;
+        };
+        const lp = Number(load("longPressMs", Logic.DEFAULT_LONG_PRESS_MS));
+        root.longPressMs = Math.max(150, Math.min(1200, Number.isFinite(lp) ? lp : Logic.DEFAULT_LONG_PRESS_MS));
+        const dragMiB = Number(load("dragImageMaxMiB", 16));
+        root.dragImageMaxMiB = Math.max(1, Math.min(50, Number.isFinite(dragMiB) ? dragMiB : 16));
+        const imgH = Number(load("imageMaxHeight", 180));
+        root.imageMaxHeight = Math.round(Math.max(60, Math.min(400, Number.isFinite(imgH) ? imgH : 180)));
+        root.copyOnly = load("copyOnly", false) === true;
+    }
+
+    function showError(message) {
+        root.errorMessage = String(message || I18n.trFor("transferShelf", "Something went wrong"));
+        root.noticeText = "";
+        errorTimer.restart();
+        ToastService.showError(root.errorMessage);
+    }
+
+    function showNotice(message) {
+        root.errorMessage = "";
+        root.noticeText = String(message || "");
+        noticeTimer.restart();
+    }
+
+    function scheduleRefresh() {
+        refreshTimer.restart();
+    }
+
+    function refresh() {
+        refreshTimer.stop();
+        root.fetchEntries();
+    }
+
+    function refreshAll() {
+        root.refresh();
+        root.refreshPasteSupport();
+        root.refreshClipboardState();
+    }
+
+    function refreshPasteSupport() {
+        if (!root.connected)
+            return;
+        DMSService.sendRequest("clipboard.pasteSupported", null, function (response) {
+            root.pasteSupported = !response.error && response.result && response.result.supported === true;
+        });
+    }
+
+    function refreshClipboardState() {
+        if (!root.connected)
+            return;
+        DMSService.sendRequest("clipboard.getState", null, function (response) {
+            if (response.error || !response.result)
+                return;
+            const parsed = Logic.entriesFromClipboardState(response.result);
+            root.pinnedCount = parsed.pinnedCount;
+            root.historyCount = parsed.historyCount;
+        });
+    }
+
+    function fetchEntries() {
+        if (!root.clipboardAvailable)
+            return;
+        root.loading = true;
+        const seq = ++root._fetchSeq;
+        const query = root.searchText.trim();
+        DMSService.sendRequest("clipboard.search", {
+            "query": query,
+            "type": "",
+            "pinned": false,
+            "offset": 0,
+            "limit": 100
+        }, function (response) {
+            if (seq !== root._fetchSeq)
+                return;
+            root.loading = false;
+            if (response.error) {
+                root.showError("Failed to load clipboard: " + response.error);
+                return;
+            }
+            const result = response.result || {};
+            root.recents = Logic.normalizeEntries(result.entries || []);
+            root.recentsTotal = Number(result.total) || root.recents.length;
+        });
+        DMSService.sendRequest("clipboard.search", {
+            "query": query,
+            "type": "",
+            "pinned": true,
+            "offset": 0,
+            "limit": 200
+        }, function (response) {
+            if (seq !== root._fetchSeq || response.error)
+                return;
+            const result = response.result || {};
+            root.pinnedEntries = Logic.normalizeEntries(result.entries || []);
+        });
+    }
+
+    function setTab(tab) {
+        if (root.activeTab === tab)
+            return;
+        root.activeTab = tab;
+        root.scheduleRefresh();
+    }
+
+    function entryMetaText(entry) {
+        if (!entry)
+            return "";
+        const parts = [];
+        if (entry.size > 0)
+            parts.push(Logic.formatSize(entry.size));
+        const image = Logic.imageEntryInfo(entry);
+        if (image.isImage) {
+            if (image.mimeType)
+                parts.push(image.mimeType);
+            if (image.width > 0 && image.height > 0)
+                parts.push(image.width + "×" + image.height);
+        } else {
+            const mime = String(entry.mimeType || "").split(";")[0];
+            if (mime.length > 0)
+                parts.push(mime);
+        }
+        if (entry.pinned)
+            parts.push(I18n.trFor("transferShelf", "pinned"));
+        return parts.join(" · ");
+    }
+
+    function activateEntry(entry) {
+        if (!entry)
+            return;
+        DMSService.sendRequest("clipboard.copyEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error) {
+                root.showError("Copy failed: " + response.error);
+                return;
+            }
+            root.scheduleRefresh();
+            root.closeRequested();
+            if (root.copyOnly || !root.pasteSupported) {
+                ToastService.showInfo(I18n.trFor("transferShelf", "Copied to clipboard"));
+                return;
+            }
+            pasteTimer.restart();
+        });
+    }
+
+    function copyEntry(entry) {
+        if (!entry)
+            return;
+        DMSService.sendRequest("clipboard.copyEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error) {
+                root.showError("Copy failed: " + response.error);
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Copied"));
+            ToastService.showInfo(I18n.trFor("transferShelf", "Copied to clipboard"));
+            root.scheduleRefresh();
+        });
+    }
+
+    function pinEntry(entry) {
+        if (!entry)
+            return;
+        DMSService.sendRequest("clipboard.pinEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error) {
+                const limit = Logic.parsePinnedLimitError(response.error);
+                if (limit > 0)
+                    root.showError(I18n.trFor("transferShelf", "Maximum pinned entries reached (%1)").arg(limit));
+                else
+                    root.showError(I18n.trFor("transferShelf", "Pin failed: %1").arg(response.error));
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Pinned"));
+            root.scheduleRefresh();
+        });
+    }
+
+    function unpinEntry(entry) {
+        if (!entry)
+            return;
+        DMSService.sendRequest("clipboard.unpinEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error) {
+                root.showError("Unpin failed: " + response.error);
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Unpinned"));
+            root.scheduleRefresh();
+        });
+    }
+
+    function deleteEntry(entry) {
+        if (!entry)
+            return;
+        DMSService.sendRequest("clipboard.deleteEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error) {
+                root.showError("Delete failed: " + response.error);
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Deleted"));
+            root.scheduleRefresh();
+        });
+    }
+
+    // ── Thumbnails (exported temp-file URLs) ───────────────────────────────
+    function requestThumbnail(entry, callback) {
+        const image = Logic.imageEntryInfo(entry);
+        if (!entry || !image.isImage || entry.id <= 0) {
+            callback("");
+            return;
+        }
+        const id = entry.id;
+        if (root.imageThumbCache[id]) {
+            callback(root.imageThumbCache[id]);
+            return;
+        }
+        let pending = root.imagePending[id];
+        if (pending) {
+            pending = pending.concat([callback]);
+            const nextPending = Object.assign({}, root.imagePending);
+            nextPending[id] = pending;
+            root.imagePending = nextPending;
+            return;
+        }
+        const nextPending = Object.assign({}, root.imagePending);
+        nextPending[id] = [callback];
+        root.imagePending = nextPending;
+        root.imageQueue = root.imageQueue.concat([{ "id": id, "entry": entry }]);
+        root.drainImageQueue();
+    }
+
+    function drainImageQueue() {
+        while (root.activeImageLoads < root.maxConcurrentImageLoads && root.imageQueue.length > 0) {
+            const job = root.imageQueue[0];
+            root.imageQueue = root.imageQueue.slice(1);
+            root.activeImageLoads++;
+            DMSService.sendRequest("clipboard.exportEntryFile", {
+                "id": job.id
+            }, function (response) {
+                root.activeImageLoads = Math.max(0, root.activeImageLoads - 1);
+                let url = "";
+                if (response && !response.error && response.result)
+                    url = response.result.fileUrl || "";
+                if (url) {
+                    const nextCache = Object.assign({}, root.imageThumbCache);
+                    nextCache[job.id] = url;
+                    root.imageThumbCache = nextCache;
+                }
+                const pending = root.imagePending[job.id] || [];
+                const nextPending = Object.assign({}, root.imagePending);
+                delete nextPending[job.id];
+                root.imagePending = nextPending;
+                for (let i = 0; i < pending.length; i++) {
+                    try {
+                        pending[i](url);
+                    } catch (error) {}
+                }
+                root.drainImageQueue();
+            });
+        }
+    }
+
+    // ── Drag-out (same MIME payloads as the sidebar) ───────────────────────
+    function cancelDrag() {
+        root.dragInProgress = false;
+        if (dragLauncher)
+            dragLauncher.cancel();
+        root.dragGhostPreview = "";
+        root.dragGhostImage = "";
+        root.dragGhostIsImage = false;
+    }
+
+    function launchDrag(entry, mimeData, isImage, imageUrl) {
+        root.dragGhostIsImage = isImage === true;
+        root.dragGhostImage = isImage ? (imageUrl || "") : "";
+        root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
+        Qt.callLater(function () {
+            if (!root.dragInProgress)
+                return;
+            dragLauncher.launch(null, dragGhost, mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
+                root.dragInProgress = false;
+                root.dragGhostPreview = "";
+                root.dragGhostImage = "";
+                root.dragGhostIsImage = false;
+                root.scheduleRefresh();
+                return false;
+            });
+        });
+    }
+
+    function beginEntryDrag(entry) {
+        if (!entry || root.dragInProgress)
+            return;
+        if (!root.clipboardAvailable) {
+            root.showError("Clipboard backend is unavailable");
+            return;
+        }
+        const plan = Logic.planDrag(entry, {
+            "maxEntryBytes": root.maxEntryBytes,
+            "rawImageMaxBytes": root.rawImageMaxBytes
+        });
+        if (!plan.ok) {
+            root.showError(plan.error || "Cannot drag this entry");
+            return;
+        }
+        root.dragInProgress = true;
+        root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
+        root.dragGhostImage = "";
+        root.dragGhostIsImage = false;
+
+        if (plan.kind === "files") {
+            DMSService.sendRequest("clipboard.exportEntryFile", {
+                "id": entry.id
+            }, function (response) {
+                if (response.error || !response.result) {
+                    root.cancelDrag();
+                    root.showError("Drag failed: " + (response.error || "could not export file"));
+                    return;
+                }
+                const built = Logic.buildFileMimeData(entry, response.result);
+                if (!built.mimeData) {
+                    root.cancelDrag();
+                    root.showError(built.error || "Drag failed");
+                    return;
+                }
+                root.launchDrag(entry, built.mimeData, false, "");
+            });
+            return;
+        }
+
+        if (plan.kind === "image") {
+            DMSService.sendRequest("clipboard.exportEntryFile", {
+                "id": entry.id
+            }, function (response) {
+                if (response.error || !response.result) {
+                    root.cancelDrag();
+                    root.showError("Drag failed: " + (response.error || "could not export image"));
+                    return;
+                }
+                const exportInfo = response.result;
+                const launchWithFull = function (fullEntry) {
+                    const built = Logic.buildImageMimeData(entry, exportInfo, fullEntry, {
+                        "maxEntryBytes": root.maxEntryBytes,
+                        "rawImageMaxBytes": root.rawImageMaxBytes
+                    });
+                    if (!built.mimeData) {
+                        root.cancelDrag();
+                        root.showError(built.error || "Drag failed");
+                        return;
+                    }
+                    if (built.skippedRawReason)
+                        root.showNotice(built.skippedRawReason);
+                    root.launchDrag(entry, built.mimeData, true, exportInfo.fileUrl || "");
+                };
+                if (!plan.needFullEntry) {
+                    launchWithFull(null);
+                    return;
+                }
+                DMSService.sendRequest("clipboard.getEntry", {
+                    "id": entry.id
+                }, function (fullResponse) {
+                    if (fullResponse.error || !fullResponse.result) {
+                        launchWithFull(null);
+                        return;
+                    }
+                    launchWithFull(fullResponse.result);
+                });
+            });
+            return;
+        }
+
+        DMSService.sendRequest("clipboard.getEntry", {
+            "id": entry.id
+        }, function (response) {
+            if (response.error || !response.result) {
+                root.cancelDrag();
+                root.showError("Drag failed: " + (response.error || "entry unavailable"));
+                return;
+            }
+            const built = Logic.buildTextMimeData(entry, response.result);
+            if (!built.mimeData) {
+                root.cancelDrag();
+                root.showError(built.error || "Drag failed");
+                return;
+            }
+            root.launchDrag(entry, built.mimeData, false, "");
+        });
+    }
+
+    // ── Drop-in ─────────────────────────────────────────────────────────────
+    function storePinnedErrorMessage(outcome) {
+        if (!outcome || outcome.ok)
+            return "";
+        if (outcome.kind === "limit")
+            return I18n.trFor("transferShelf", "Maximum pinned entries reached (%1)").arg(outcome.limit);
+        if (outcome.kind === "unsupported")
+            return I18n.trFor("transferShelf", "Pinned drop is not supported by the clipboard backend: %1").arg(outcome.error);
+        if (outcome.kind === "invalid")
+            return I18n.trFor("transferShelf", "Store and pin failed: invalid backend response");
+        return I18n.trFor("transferShelf", "Store and pin failed: %1").arg(outcome.error || "");
+    }
+
+    function storePinnedDrop(plan, imageBuffer) {
+        const built = Logic.buildStorePinnedRequest(plan, imageBuffer, {
+            "maxEntryBytes": root.maxEntryBytes
+        });
+        if (!built.ok) {
+            root.showError(I18n.trFor("transferShelf", "Store and pin failed: %1").arg(built.error || "invalid dropped content"));
+            return;
+        }
+        root.busyImport = true;
+        DMSService.sendRequest("clipboard.storePinned", built.request, function (response) {
+            root.busyImport = false;
+            const outcome = Logic.parseStorePinnedResponse(response);
+            if (!outcome.ok) {
+                root.showError(root.storePinnedErrorMessage(outcome));
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Stored and pinned"));
+            root.scheduleRefresh();
+        }, 120000);
+    }
+
+    function handleDrop(drop, pinned) {
+        if (!drop)
+            return;
+        if (!root.clipboardAvailable) {
+            root.showError("Clipboard backend is unavailable");
+            return;
+        }
+
+        const keys = drop.keys || [];
+        let uriList = "";
+        try {
+            if (drop.hasUrls && drop.urls && drop.urls.length > 0) {
+                const urls = [];
+                for (let i = 0; i < drop.urls.length; i++)
+                    urls.push(String(drop.urls[i]));
+                uriList = urls.filter(url => url.length > 0).join("\r\n") + "\r\n";
+            }
+            if (!uriList && keys.indexOf("text/uri-list") !== -1)
+                uriList = drop.getDataAsString("text/uri-list") || "";
+        } catch (error) {
+            uriList = "";
+        }
+
+        let text = "";
+        try {
+            if (drop.hasText)
+                text = drop.text || "";
+            else if (keys.indexOf("text/plain;charset=utf-8") !== -1)
+                text = drop.getDataAsString("text/plain;charset=utf-8") || "";
+            if (!text && keys.indexOf("text/plain") !== -1)
+                text = drop.getDataAsString("text/plain") || "";
+        } catch (error) {
+            text = "";
+        }
+
+        let html = "";
+        try {
+            if (drop.hasHtml)
+                html = drop.html || "";
+            else if (keys.indexOf("text/html") !== -1)
+                html = drop.getDataAsString("text/html") || "";
+        } catch (error) {
+            html = "";
+        }
+
+        let imageMime = "";
+        for (let i = 0; i < keys.length; i++) {
+            if (/^image\//i.test(String(keys[i]))) {
+                imageMime = String(keys[i]);
+                break;
+            }
+        }
+        let imageBuffer = null;
+        if (imageMime.length > 0) {
+            try {
+                imageBuffer = drop.getDataAsArrayBuffer(imageMime);
+            } catch (error) {
+                imageBuffer = null;
+            }
+        }
+
+        const plan = Logic.planDrop({
+            "uriList": uriList,
+            "text": text,
+            "html": html,
+            "imageMime": imageMime,
+            "imageBytesLength": imageBuffer ? Logic.byteLengthOf(imageBuffer) : 0,
+            "pinned": pinned === true
+        }, {
+            "maxEntryBytes": root.maxEntryBytes
+        });
+        if (!plan.ok) {
+            if (plan.error)
+                root.showError(plan.error);
+            return;
+        }
+
+        if (plan.pinned) {
+            root.storePinnedDrop(plan, plan.kind === "image" ? imageBuffer : null);
+            return;
+        }
+
+        if (plan.kind === "image") {
+            if (imageDropProc.running) {
+                root.showError("Another image drop is still being saved");
+                return;
+            }
+            if (!imageBuffer) {
+                root.showError("Dropped image has no data");
+                return;
+            }
+            root.busyImport = true;
+            imageDropProc.command = ["/bin/sh", "-c", "/usr/bin/base64 -d | /usr/bin/dms cl copy -t \"$1\"", "sh", plan.mimeType];
+            imageDropProc.running = true;
+            imageDropProc.write(Logic.bytesToBase64(imageBuffer));
+            imageDropProc.stdinEnabled = false;
+            return;
+        }
+
+        if (plan.kind === "files" && plan.paths && plan.paths.length > 0) {
+            root.busyImport = true;
+            DMSService.sendRequest("clipboard.copyFile", {
+                "filePaths": plan.paths,
+                "cut": false
+            }, function (response) {
+                root.busyImport = false;
+                if (response.error) {
+                    root.showError("Failed to copy dropped files: " + response.error);
+                    return;
+                }
+                root.showNotice(I18n.trFor("transferShelf", "Dropped files copied"));
+                root.scheduleRefresh();
+            });
+            return;
+        }
+
+        root.busyImport = true;
+        DMSService.sendRequest("clipboard.store", {
+            "data": plan.text,
+            "mimeType": plan.mimeType
+        }, function (response) {
+            root.busyImport = false;
+            if (response.error) {
+                root.showError("Failed to store dropped content: " + response.error);
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Dropped content stored"));
+            root.scheduleRefresh();
+        });
+    }
+
+    onPopupOpenChanged: {
+        if (popupOpen) {
+            root.refreshAll();
+            Qt.callLater(function () {
+                if (root.popupOpen && searchField)
+                    searchField.forceActiveFocus();
+            });
+        } else {
+            root.cancelDrag();
+            root.dropHover = false;
+            root.pinnedDropHover = false;
+        }
+    }
+
+    Component.onCompleted: {
+        DMSService.addSubscription("clipboard");
+        root.reloadSettings();
+        root.refreshAll();
+    }
+
+    Component.onDestruction: root.cancelDrag()
+
+    Connections {
+        target: PluginService
+        enabled: true
+
+        function onPluginDataChanged(changedPluginId) {
+            if (changedPluginId === root.pluginId)
+                root.reloadSettings();
+        }
+    }
+
+    Connections {
+        target: DMSService
+
+        function onIsConnectedChanged() {
+            if (root.connected)
+                root.refreshAll();
+        }
+
+        function onCapabilitiesReceived() {
+            root.refreshAll();
+        }
+
+        function onClipboardStateUpdate(data) {
+            const parsed = Logic.entriesFromClipboardState(data);
+            root.pinnedCount = parsed.pinnedCount;
+            root.historyCount = parsed.historyCount;
+            if (root.popupOpen)
+                root.scheduleRefresh();
+        }
+    }
+
+    Timer {
+        id: refreshTimer
+        interval: 120
+        repeat: false
+        onTriggered: root.fetchEntries()
+    }
+
+    Timer {
+        id: noticeTimer
+        interval: 2600
+        repeat: false
+        onTriggered: root.noticeText = ""
+    }
+
+    Timer {
+        id: errorTimer
+        interval: 4500
+        repeat: false
+        onTriggered: root.errorMessage = ""
+    }
+
+    Timer {
+        id: pasteTimer
+        interval: Timing.settle
+        repeat: false
+        onTriggered: ClipboardService.sendPasteKeystroke()
+    }
+
+    Process {
+        id: imageDropProc
+        stdinEnabled: true
+
+        onExited: exitCode => {
+            stdinEnabled = true;
+            root.busyImport = false;
+            if (exitCode !== 0) {
+                root.showError("Failed to store dropped image");
+                return;
+            }
+            root.showNotice(I18n.trFor("transferShelf", "Dropped image stored"));
+            root.scheduleRefresh();
+        }
+    }
+
+    // Whole-popup drop target (behind child controls).
+    DropArea {
+        id: popupDrop
+        anchors.fill: parent
+        z: 0
+        enabled: root.popupOpen
+
+        onEntered: drag => {
+            drag.accept(Qt.CopyAction);
+            root.dropHover = true;
+        }
+        onExited: root.dropHover = false
+        onDropped: drop => {
+            root.dropHover = false;
+            drop.accept(Qt.CopyAction);
+            root.handleDrop(drop, root.activeTab === "pinned");
+        }
+    }
+
+    // ── Header ─────────────────────────────────────────────────────────────
+    Item {
+        id: header
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 36
+
+        Row {
+            anchors.left: parent.left
+            anchors.leftMargin: Theme.spacingS
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spacingS
+
+            DIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "content_paste"
+                size: 19
+                color: Theme.primary
+            }
+
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.trFor("transferShelf", "Transfer Shelf")
+                font.pixelSize: Theme.fontSizeLarge
+                font.weight: Theme.fontWeightMedium
+                color: Theme.surfaceText
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    // ── Search ─────────────────────────────────────────────────────────────
+    DTextField {
+        id: searchField
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Theme.spacingM
+        anchors.rightMargin: Theme.spacingM
+        height: 36
+        placeholderText: I18n.trFor("transferShelf", "Search clipboard…")
+        textColor: Theme.surfaceText
+        backgroundColor: Theme.chipSurface
+        normalBorderColor: Theme.outlineMedium
+        focusedBorderColor: Theme.primary
+        placeholderColor: Theme.surfaceVariantText
+        leftIconName: "search"
+        leftIconSize: 18
+        leftIconColor: Theme.surfaceVariantText
+        leftIconFocusedColor: Theme.primary
+        showClearButton: true
+        font.pixelSize: Theme.fontSizeMedium
+
+        onTextEdited: {
+            if (root.searchText !== searchField.text) {
+                root.searchText = searchField.text;
+                root.scheduleRefresh();
+            }
+        }
+        onCleared: {
+            root.searchText = "";
+            root.scheduleRefresh();
+            searchField.forceActiveFocus();
+        }
+        Keys.onEscapePressed: event => {
+            if (searchField.text.length > 0) {
+                searchField.text = "";
+                root.searchText = "";
+                root.scheduleRefresh();
+            } else {
+                root.closeRequested();
+            }
+            event.accepted = true;
+        }
+        Keys.onReturnPressed: event => {
+            root.refresh();
+            event.accepted = true;
+        }
+    }
+
+    // ── Pinned / Recents tabs ──────────────────────────────────────────────
+    Item {
+        id: tabsRow
+        anchors.top: searchField.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Theme.spacingM
+        anchors.rightMargin: Theme.spacingM
+        height: 34
+
+        Row {
+            anchors.fill: parent
+            spacing: Theme.spacingXS
+
+            Rectangle {
+                width: (tabsRow.width - Theme.spacingXS) / 2
+                height: tabsRow.height
+                radius: Theme.fullRadius(width, height)
+                color: root.activeTab === "pinned" ? Theme.selectedContainer : "transparent"
+                border.width: root.pinnedDropHover ? 2 : 0
+                border.color: Theme.primary
+                scale: root.pinnedDropHover ? 1.035 : 1
+
+                Behavior on color {
+                    enabled: !Theme.reduceMotion
+                    ColorAnimation { duration: 150 }
+                }
+                Behavior on scale {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                }
+
+                StyledText {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - Theme.spacingS * 2)
+                    text: I18n.trFor("transferShelf", "Pinned") + (root.pinnedCount > 0 ? " (" + root.pinnedCount + ")" : "")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: root.activeTab === "pinned" ? Theme.fontWeightMedium : Font.Normal
+                    color: root.activeTab === "pinned" ? Theme.accentOnSelectedContainer : Theme.surfaceText
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+                    onTapped: root.setTab("pinned")
+                }
+
+                DropArea {
+                    id: pinnedDropArea
+                    anchors.fill: parent
+                    z: 10
+                    enabled: root.popupOpen
+
+                    onEntered: drag => {
+                        drag.accept(Qt.CopyAction);
+                        root.pinnedDropHover = true;
+                    }
+                    onExited: root.pinnedDropHover = false
+                    onDropped: drop => {
+                        root.pinnedDropHover = false;
+                        drop.accept(Qt.CopyAction);
+                        root.handleDrop(drop, true);
+                    }
+                }
+            }
+
+            Rectangle {
+                width: (tabsRow.width - Theme.spacingXS) / 2
+                height: tabsRow.height
+                radius: Theme.fullRadius(width, height)
+                color: root.activeTab === "recents" ? Theme.selectedContainer : "transparent"
+
+                Behavior on color {
+                    enabled: !Theme.reduceMotion
+                    ColorAnimation { duration: 150 }
+                }
+
+                StyledText {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - Theme.spacingS * 2)
+                    text: I18n.trFor("transferShelf", "Recents") + (root.historyCount > 0 ? " (" + root.historyCount + ")" : "")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: root.activeTab === "recents" ? Theme.fontWeightMedium : Font.Normal
+                    color: root.activeTab === "recents" ? Theme.accentOnSelectedContainer : Theme.surfaceText
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+                    onTapped: root.setTab("recents")
+                }
+            }
+        }
+    }
+
+    // ── Entry list ─────────────────────────────────────────────────────────
+    Item {
+        id: listArea
+        anchors.top: tabsRow.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: footer.top
+        anchors.bottomMargin: Theme.spacingXS
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Theme.spacingS
+        anchors.rightMargin: Theme.spacingS
+        clip: true
+
+        ListView {
+            id: entryList
+            anchors.fill: parent
+            clip: true
+            spacing: 2
+            model: root.currentEntries
+            boundsBehavior: Flickable.StopAtBounds
+
+            delegate: TransferShelfEntry {
+                required property var modelData
+                entry: modelData
+                panel: root
+            }
+        }
+
+        StyledText {
+            anchors.centerIn: parent
+            width: Math.max(0, parent.width - Theme.spacingXL * 2)
+            visible: root.currentEntries.length === 0
+            text: {
+                if (!root.connected)
+                    return I18n.trFor("transferShelf", "Clipboard service not connected");
+                if (!root.clipboardCapable)
+                    return I18n.trFor("transferShelf", "Clipboard backend unavailable");
+                if (root.loading)
+                    return I18n.trFor("transferShelf", "Loading…");
+                if (root.searchText.trim().length > 0)
+                    return I18n.trFor("transferShelf", "No matching entries");
+                return root.activeTab === "pinned"
+                    ? I18n.trFor("transferShelf", "No pinned items")
+                    : I18n.trFor("transferShelf", "Clipboard history is empty");
+            }
+            horizontalAlignment: Text.AlignHCenter
+            color: Theme.surfaceVariantText
+            font.pixelSize: Theme.fontSizeMedium
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    // ── Footer / status ────────────────────────────────────────────────────
+    Item {
+        id: footer
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Theme.spacingM
+        anchors.rightMargin: Theme.spacingM
+        height: 26
+
+        StyledText {
+            anchors.fill: parent
+            text: root.statusText
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: root.errorMessage.length > 0 ? Theme.error : Theme.surfaceVariantText
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            maximumLineCount: 1
+        }
+    }
+
+    // Drop feedback overlay (decorative, does not consume input).
+    Rectangle {
+        id: dropOverlay
+        anchors.fill: parent
+        z: 50
+        enabled: false
+        visible: opacity > 0.01
+        opacity: (root.dropHover || root.pinnedDropHover) ? 1 : 0
+        radius: Theme.cornerRadiusL
+        color: root.pinnedDropHover ? Theme.withAlpha(Theme.tertiary, 0.16) : Theme.withAlpha(Theme.primary, 0.14)
+        border.width: (root.dropHover || root.pinnedDropHover) ? 2 : 0
+        border.color: root.pinnedDropHover ? Theme.tertiary : Theme.primary
+
+        Behavior on opacity {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.spacingM
+            width: dropBadge.implicitWidth + Theme.spacingL
+            height: 32
+            radius: Theme.fullRadius(width, height)
+            color: Theme.floatingWindowSurface
+            border.width: 1
+            border.color: root.pinnedDropHover ? Theme.tertiary : Theme.primary
+
+            Row {
+                id: dropBadge
+                anchors.centerIn: parent
+                spacing: Theme.spacingS
+
+                DIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: root.pinnedDropHover ? "push_pin" : "download"
+                    size: 16
+                    color: root.pinnedDropHover ? Theme.tertiary : Theme.primary
+                }
+
+                StyledText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.pinnedDropHover
+                        ? I18n.trFor("transferShelf", "Release to pin")
+                        : I18n.trFor("transferShelf", "Release to store")
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.weight: Theme.fontWeightMedium
+                    color: Theme.surfaceText
+                }
+            }
+        }
+    }
+
+    // ── Drag ghost / native launcher ───────────────────────────────────────
+    Rectangle {
+        id: dragGhost
+        property string previewText: root.dragGhostPreview
+        property bool isImage: root.dragGhostIsImage
+        property string imageSource: root.dragGhostImage
+
+        x: -9999
+        y: -9999
+        visible: true
+        width: isImage ? 80 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
+        height: isImage ? 80 : 40
+        radius: Theme.cornerRadiusL
+        color: Theme.chipSurface
+        border.width: Theme.outlineWidth
+        border.color: Theme.primary
+        clip: true
+
+        Image {
+            anchors.fill: parent
+            anchors.margins: Theme.spacingXS
+            visible: dragGhost.isImage && dragGhost.imageSource !== ""
+            source: dragGhost.imageSource
+            sourceSize.width: dragGhost.width
+            sourceSize.height: dragGhost.height
+            cache: false
+            fillMode: Image.PreserveAspectFit
+            asynchronous: false
+            smooth: true
+        }
+
+        StyledText {
+            id: ghostText
+            anchors.centerIn: parent
+            width: Math.min(200, implicitWidth)
+            visible: !dragGhost.isImage
+            text: dragGhost.previewText
+            color: Theme.surfaceText
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            maximumLineCount: 1
+        }
+    }
+
+    DDragLauncher {
+        id: dragLauncher
+        width: 1
+        height: 1
+        visible: true
+        opacity: 0
+        supportedActions: Qt.CopyAction
+    }
+}

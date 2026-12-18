@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Common
 import qs.DCommon.Widgets
+import "transfer-logic.js" as Logic
 
 Rectangle {
     id: root
@@ -19,8 +20,23 @@ Rectangle {
     property real _thumbEntryId: -1
     readonly property bool _readyVisual: root._longReady && root.panel && root.panel.dragInProgress === true
 
+    // Image cards use a full-width preview with the true image aspect ratio,
+    // capped only by the configurable max height; text/file rows stay compact.
+    readonly property var imageInfo: Logic.imageEntryInfo(root.entry)
+    readonly property bool imageCard: root.imageInfo.isImage === true
+    readonly property real imageMaxWidth: Math.max(72, root.width - Theme.spacingM * 2)
+    readonly property real imageHeightLimit: Math.max(40, Number(root.panel && root.panel.imageMaxHeight) > 0 ? Number(root.panel.imageMaxHeight) : 180)
+    readonly property real imageInfoHeight: 40
+    readonly property real naturalImageWidth: root.imageInfo.width
+    readonly property real naturalImageHeight: root.imageInfo.height
+    readonly property var imageFit: Logic.fitImageSize(root.naturalImageWidth, root.naturalImageHeight, root.imageMaxWidth, root.imageHeightLimit)
+    readonly property real imageDisplayWidth: root.imageFit.width
+    readonly property real imageDisplayHeight: root.imageFit.height
+
     width: root.panel ? root.panel.rowWidth : 0
-    height: 60
+    height: root.imageCard
+        ? (Theme.spacingS + root.imageDisplayHeight + Theme.spacingS + root.imageInfoHeight + Theme.spacingS)
+        : 60
     radius: Theme.cornerRadiusM
     color: root._readyVisual
         ? Theme.withAlpha(Theme.primary, 0.18)
@@ -48,7 +64,9 @@ Rectangle {
         NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
     }
 
-    Accessible.name: root.entry ? (root.entry.preview || root.entry.mimeType || I18n.trFor("transferShelf", "Clipboard entry")) : ""
+    Accessible.name: root.imageCard
+        ? root.imageInfo.fileName
+        : (root.entry ? (root.entry.preview || root.entry.mimeType || I18n.trFor("transferShelf", "Clipboard entry")) : "")
     Accessible.role: Accessible.ListItem
 
     function loadThumb() {
@@ -58,7 +76,7 @@ Rectangle {
             return;
         }
         root._thumbEntryId = root.entry.id;
-        if (root.entry.kind !== "image")
+        if (!root.imageCard)
             return;
         const requestedId = root.entry.id;
         root.panel.requestThumbnail(root.entry, function (url) {
@@ -145,7 +163,6 @@ Rectangle {
 
     Timer {
         id: holdTimer
-
         interval: root.panel ? root.panel.longPressMs : 250
         repeat: false
 
@@ -179,9 +196,11 @@ Rectangle {
         }
     }
 
+    // ── Compact thumbnail (text / HTML / ordinary files) ──────────────────
     Rectangle {
         id: thumb
 
+        visible: !root.imageCard
         anchors.left: parent.left
         anchors.leftMargin: Theme.spacingS
         anchors.verticalCenter: parent.verticalCenter
@@ -215,50 +234,140 @@ Rectangle {
         }
     }
 
-    Row {
-        id: actions
+    // ── Full image preview (true aspect ratio, bounded by Image max height) ─
+    Item {
+        id: imageArea
+        visible: root.imageCard
+        x: Math.round((root.width - root.imageDisplayWidth) / 2)
+        y: Theme.spacingS
+        width: root.imageDisplayWidth
+        height: root.imageDisplayHeight
 
-        anchors.right: parent.right
-        anchors.rightMargin: Theme.spacingXS
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 0
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.cornerRadiusS
+            color: Theme.chipSurfaceNested
+            border.width: 1
+            border.color: Theme.outlineMedium
+            visible: !imageItem.visible
+        }
 
-        TransferShelfIconButton {
-            buttonSize: 26
-            iconSize: 16
-            iconName: "push_pin"
-            filled: root.entry.pinned
-            active: root.entry.pinned
-            tooltipText: root.entry.pinned ? I18n.trFor("transferShelf", "Unpin") : I18n.trFor("transferShelf", "Pin")
-            onClicked: {
-                if (root.entry.pinned)
-                    root.panel.unpinEntry(root.entry);
-                else
-                    root.panel.pinEntry(root.entry);
+        Image {
+            id: imageItem
+
+            anchors.fill: parent
+            source: root.thumbSource
+            sourceSize.width: Math.max(1, Math.round(root.imageDisplayWidth * 2))
+            sourceSize.height: Math.max(1, Math.round(root.imageDisplayHeight * 2))
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            cache: false
+            smooth: true
+            mipmap: true
+            visible: root.thumbSource !== "" && status === Image.Ready
+        }
+
+        DIcon {
+            anchors.centerIn: parent
+            visible: !imageItem.visible
+            name: "image"
+            size: 24
+            color: Theme.primary
+        }
+    }
+
+    // Filename below the image, with size/MIME/dimensions underneath.
+    Item {
+        id: imageInfoRow
+        visible: root.imageCard
+        x: Theme.spacingM
+        y: Theme.spacingS + root.imageDisplayHeight + Theme.spacingS
+        width: Math.max(0, root.width - Theme.spacingM * 2)
+        height: root.imageInfoHeight
+    }
+
+    Column {
+        id: imageInfoColumn
+        visible: root.imageCard
+        x: Theme.spacingM
+        y: imageInfoRow.y + (imageInfoRow.height - height) / 2
+        width: Math.max(0, actionsHost.x - x - Theme.spacingS)
+        spacing: 2
+
+        StyledText {
+            width: parent.width
+            text: root.imageInfo.fileName || ""
+            color: Theme.surfaceText
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Theme.fontWeightMedium
+            maximumLineCount: 1
+            elide: Text.ElideMiddle
+        }
+
+        StyledText {
+            width: parent.width
+            text: root.panel ? root.panel.entryMetaText(root.entry) : ""
+            color: Theme.surfaceVariantText
+            font.pixelSize: Theme.fontSizeSmall
+            maximumLineCount: 1
+            elide: Text.ElideRight
+        }
+    }
+
+    // Action buttons: vertically centered on compact rows and aligned with
+    // the filename row on image cards.
+    Item {
+        id: actionsHost
+        z: 2
+        width: actions.implicitWidth
+        height: Math.max(26, actions.implicitHeight)
+        x: root.width - width - Theme.spacingXS
+        y: root.imageCard
+            ? imageInfoRow.y + (imageInfoRow.height - height) / 2
+            : (root.height - height) / 2
+
+        Row {
+            id: actions
+            spacing: 0
+
+            TransferShelfIconButton {
+                buttonSize: 26
+                iconSize: 16
+                iconName: "push_pin"
+                filled: root.entry.pinned
+                active: root.entry.pinned
+                tooltipText: root.entry.pinned ? I18n.trFor("transferShelf", "Unpin") : I18n.trFor("transferShelf", "Pin")
+                onClicked: {
+                    if (root.entry.pinned)
+                        root.panel.unpinEntry(root.entry);
+                    else
+                        root.panel.pinEntry(root.entry);
+                }
             }
-        }
 
-        TransferShelfIconButton {
-            buttonSize: 26
-            iconSize: 16
-            iconName: "content_copy"
-            tooltipText: I18n.trFor("transferShelf", "Copy")
-            onClicked: root.panel.copyEntry(root.entry)
-        }
+            TransferShelfIconButton {
+                buttonSize: 26
+                iconSize: 16
+                iconName: "content_copy"
+                tooltipText: I18n.trFor("transferShelf", "Copy")
+                onClicked: root.panel.copyEntry(root.entry)
+            }
 
-        TransferShelfIconButton {
-            buttonSize: 26
-            iconSize: 16
-            iconName: "delete"
-            tooltipText: I18n.trFor("transferShelf", "Delete")
-            onClicked: root.panel.deleteEntry(root.entry)
+            TransferShelfIconButton {
+                buttonSize: 26
+                iconSize: 16
+                iconName: "delete"
+                tooltipText: I18n.trFor("transferShelf", "Delete")
+                onClicked: root.panel.deleteEntry(root.entry)
+            }
         }
     }
 
     Column {
+        visible: !root.imageCard
         anchors.left: thumb.right
         anchors.leftMargin: Theme.spacingS
-        anchors.right: actions.left
+        anchors.right: actionsHost.left
         anchors.rightMargin: Theme.spacingXS
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2

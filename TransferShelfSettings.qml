@@ -397,6 +397,16 @@ PluginSettings {
         unit: " MiB"
     }
 
+    SliderSetting {
+        settingKey: "imageMaxHeight"
+        label: I18n.trFor("transferShelf", "Image max height")
+        description: I18n.trFor("transferShelf", "Maximum height of an image card in logical pixels. Images keep their true aspect ratio and scale down inside this limit; the filename is shown below the image.")
+        defaultValue: 180
+        minimum: 60
+        maximum: 400
+        unit: " px"
+    }
+
     StyledText {
         width: parent.width
         text: I18n.trFor("transferShelf", "DMS clipboard entry limit: 50 MiB (maxEntrySize). Position is saved per screen as normalized coordinates. Drag-and-drop requires a Wayland compositor with layer-shell and data-device support; X11 targets need the xwayland-satellite XDND bridge.")

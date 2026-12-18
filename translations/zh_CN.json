@@ -41,6 +41,12 @@
   "Images up to this size also offer raw image/* bytes when dragged. Larger images are dragged as file URIs only. Maximum 50 MiB matches DMS maxEntrySize.": {
     "Images up to this size also offer raw image/* bytes when dragged. Larger images are dragged as file URIs only. Maximum 50 MiB matches DMS maxEntrySize.": "不超过此大小的图片拖拽时还会提供原始 image/* 字节；更大的图片只作为文件 URI 拖拽。最大 50 MiB，与 DMS maxEntrySize 一致。"
   },
+  "Image max height": {
+    "Image max height": "图片最大高度"
+  },
+  "Maximum height of an image card in logical pixels. Images keep their true aspect ratio and scale down inside this limit; the filename is shown below the image.": {
+    "Maximum height of an image card in logical pixels. Images keep their true aspect ratio and scale down inside this limit; the filename is shown below the image.": "图片卡片的逻辑像素最大高度。图片保持真实长宽比并在此高度内缩放；文件名显示在图片下方。"
+  },
   "DMS clipboard entry limit: 50 MiB (maxEntrySize). Position is saved per screen as normalized coordinates. Drag-and-drop requires a Wayland compositor with layer-shell and data-device support; X11 targets need the xwayland-satellite XDND bridge.": {
     "DMS clipboard entry limit: 50 MiB (maxEntrySize). Position is saved per screen as normalized coordinates. Drag-and-drop requires a Wayland compositor with layer-shell and data-device support; X11 targets need the xwayland-satellite XDND bridge.": "DMS 剪贴板单条上限：50 MiB（maxEntrySize）。位置按屏幕以归一化坐标保存。拖拽需要支持 layer-shell 与 data-device 的 Wayland 合成器；X11 目标需要 xwayland-satellite 的 XDND 桥接。"
   },

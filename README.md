@@ -11,9 +11,9 @@ No new clipboard daemon, database, or history format is introduced. No `cliphist
 | `plugin.json` | Composite manifest: daemon + widget + settings, id `transferShelf`, requires DMS ≥ 2.0.0, permissions `settings_read`, `settings_write`, `process` |
 | `TransferShelfDaemon.qml` | Per-screen `PanelWindow` instances (full-output transparent layer-shell overlay), IPC (`transferShelf`), shared open/active-screen/collapsed state via `PluginService` global vars |
 | `TransferShelfPanel.qml` | Sidebar UI, input mask/blur region, position persist/clamp, clipboard data layer, drag-out, drop-in, image thumbnail queue |
-| `TransferShelfEntry.qml` | Entry row: preview/thumbnail, copy/pin/delete buttons, click copy(+paste), 250 ms long-press drag-out |
+| `TransferShelfEntry.qml` | Entry row: text/file row or full-aspect image card (true ratio, height cap, filename + metadata below), copy/pin/delete buttons, click copy(+paste), 250 ms long-press drag-out |
 | `TransferShelfIconButton.qml` | Small Dux-token icon button |
-| `TransferShelfWidget.qml` | Bar/dock pill that toggles the shelf |
+| `TransferShelfWidget.qml` | Bar pill toggles the shelf; when placed in a Dock, clicking opens the built-in DMS clipboard popout upward from the dock icon (pure clipboard mode) |
 | `TransferShelfSettings.qml` | Plugin settings UI |
 | `transfer-logic.js` | Pure logic (entry normalization, MIME drag/drop planning, limits, base64/UTF-8, position math) used by QML and Node tests |
 | `tests/` | Node unit tests, QML JS loader, `qmllint` check script |
@@ -67,7 +67,9 @@ dms ipc call transferShelf dragEnd    # clear external drag peek / close auto-op
 dms ipc call transferShelf state      # JSON: open, activeScreen, collapsed, preview, externalDrag, screens
 ```
 
-The bar widget pill toggles the same state. The collapsed edge handle expands on click/tap. `open` remains active on the screen where it was opened; switching active screen while closed is done by the next `open`/widget click (which picks the focused screen).
+The bar widget pill toggles the same state. When the widget is placed in a **Dock** instead, its icon becomes a pure clipboard button: clicking opens Dux's built-in `ClipboardHistoryPopout` directly above the dock icon with the standard popout animation (search, recents/pinned, copy/paste/pin/delete), and clicking again closes it. The popout anchor clears the dock's `widgetExpansion` flag for that one positioning call so DMS's bar-oriented natural anchor does not pull it to the top bar. The collapsed edge handle expands on click/tap. `open` remains active on the screen where it was opened; switching active screen while closed is done by the next `open`/widget click (which picks the focused screen).
+
+Image entries (raw clipboard images and image file URIs) render as full-width cards with their true natural aspect ratio, never cropped or enlarged; the filename is shown below the image with size/MIME/dimensions. Raw clipboard images have no original filename in DMS, so they use a stable fallback such as `image-258x129.png`; file images keep their actual name (`photo test.png`). Tall images scale down to the **Image max height** setting (default 180 logical px, 60–400) while keeping their ratio; wide images are also bounded by the card width.
 
 ## Keyboard / mouse / touch usage
 
@@ -102,6 +104,7 @@ Stored in plugin settings (`PluginService` / `settings.json`):
 - **Copy only** (default off) — never send paste keystroke
 - **Drag long-press threshold** (default 250 ms, 150–700)
 - **Raw image drag limit** (default 16 MiB, 1–50 MiB)
+- **Image max height** (default 180 px, 60–400 px) — caps image card preview height while preserving the true aspect ratio; filename and metadata sit below the image
 
 ## Data layer / API used
 

@@ -45,6 +45,7 @@ PanelWindow {
     property bool copyOnly: false
     property int longPressMs: Logic.DEFAULT_LONG_PRESS_MS
     property int dragImageMaxMiB: 16
+    property int imageMaxHeight: 180
     readonly property int maxEntryBytes: Logic.MAX_ENTRY_BYTES
     readonly property int rawImageMaxBytes: Math.max(1, shelf.dragImageMaxMiB) * 1024 * 1024
 
@@ -262,6 +263,8 @@ PanelWindow {
         shelf.copyOnly = load("copyOnly", false) === true;
         const dragMiB = Number(load("dragImageMaxMiB", 16));
         shelf.dragImageMaxMiB = Math.max(1, Math.min(50, Number.isFinite(dragMiB) ? dragMiB : 16));
+        const imageHeight = Number(load("imageMaxHeight", 180));
+        shelf.imageMaxHeight = Math.round(Math.max(60, Math.min(400, Number.isFinite(imageHeight) ? imageHeight : 180)));
     }
 
     // ── Position persistence ────────────────────────────────────────────────
@@ -673,9 +676,17 @@ PanelWindow {
         const parts = [];
         if (entry.size > 0)
             parts.push(Logic.formatSize(entry.size));
-        const mime = String(entry.mimeType || "").split(";")[0];
-        if (mime.length > 0)
-            parts.push(mime);
+        const image = Logic.imageEntryInfo(entry);
+        if (image.isImage) {
+            if (image.mimeType)
+                parts.push(image.mimeType);
+            if (image.width > 0 && image.height > 0)
+                parts.push(image.width + "×" + image.height);
+        } else {
+            const mime = String(entry.mimeType || "").split(";")[0];
+            if (mime.length > 0)
+                parts.push(mime);
+        }
         if (entry.pinned)
             parts.push(I18n.trFor("transferShelf", "pinned"));
         return parts.join(" · ");
@@ -771,7 +782,8 @@ PanelWindow {
 
     // ── Thumbnails (exported temp file URLs, never base64 JSON in bulk) ────
     function requestThumbnail(entry, callback) {
-        if (!entry || entry.kind !== "image" || entry.id <= 0) {
+        const image = Logic.imageEntryInfo(entry);
+        if (!entry || !image.isImage || entry.id <= 0) {
             callback("");
             return;
         }

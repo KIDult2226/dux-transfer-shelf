@@ -236,6 +236,161 @@ function normalizeEntries(list) {
     return out;
 }
 
+function imageMimeForFormat(format, fallbackMime) {
+    var f = String(format || "").toLowerCase();
+    var fallback = baseMime(fallbackMime);
+    if (fallback.indexOf("image/") === 0)
+        return fallback;
+    switch (f) {
+    case "jpg":
+    case "jpeg":
+        return "image/jpeg";
+    case "svg":
+    case "svg+xml":
+        return "image/svg+xml";
+    case "tif":
+    case "tiff":
+        return "image/tiff";
+    case "png":
+    case "webp":
+    case "gif":
+    case "bmp":
+        return "image/" + f;
+    default:
+        return f.length > 0 ? "image/" + f : "";
+    }
+}
+
+function imageExtForFormat(format, mimeType) {
+    var f = String(format || "").toLowerCase();
+    if (!f) {
+        var mime = baseMime(mimeType);
+        if (mime.indexOf("image/") === 0)
+            f = mime.slice(6);
+    }
+    switch (f) {
+    case "jpeg":
+    case "jpg":
+        return "jpg";
+    case "svg+xml":
+    case "svg":
+        return "svg";
+    case "tiff":
+    case "tif":
+        return "tiff";
+    default:
+        f = f.replace(/[^a-z0-9]+/g, "");
+        return f.length > 0 ? f : "png";
+    }
+}
+
+function baseNameOf(value) {
+    var name = String(value || "").trim();
+    if (!name)
+        return "";
+    var parts = name.split(/[\\/]/);
+    return parts[parts.length - 1] || "";
+}
+
+// Describes image entries from both raw image clipboard payloads
+// (preview "[[ image 29 KiB png 258x129 ]]") and file-URI entries whose
+// preview includes decoded image dimensions ("[[ file shot.png png 802x1277 ]]").
+// The raw clipboard payload has no original filename, so it gets a stable
+// synthetic name such as image-258x129.png; file entries keep their basename.
+function imageEntryInfo(entry) {
+    if (!entry || typeof entry !== "object")
+        return { isImage: false, width: 0, height: 0, format: "", ext: "", fileName: "", mimeType: "", kind: "" };
+
+    var kind = String(entry.kind || "");
+    var mime = baseMime(entry.mimeType);
+    var preview = String(entry.preview || "").trim();
+    var parsedWidth = 0;
+    var parsedHeight = 0;
+    var format = "";
+    var parsedFileName = "";
+
+    var imageMatch = /^\[\[\s*image\s+.+?\s+([a-z0-9.+-]+)(?:\s+(\d+)\s*x\s*(\d+))?\s*\]\]$/i.exec(preview);
+    if (imageMatch) {
+        format = imageMatch[1] || "";
+        parsedWidth = Math.max(0, Math.floor(Number(imageMatch[2]) || 0));
+        parsedHeight = Math.max(0, Math.floor(Number(imageMatch[3]) || 0));
+    }
+
+    var fileMatch = /^\[\[\s*file\s+(.+?)(?:\s+([a-z0-9.+-]+)\s+(\d+)\s*x\s*(\d+))?\s*\]\]$/i.exec(preview);
+    if (fileMatch) {
+        parsedFileName = baseNameOf(fileMatch[1]);
+        if (fileMatch[2])
+            format = fileMatch[2];
+        parsedWidth = Math.max(0, Math.floor(Number(fileMatch[3]) || 0));
+        parsedHeight = Math.max(0, Math.floor(Number(fileMatch[4]) || 0));
+    }
+
+    var explicitName = baseNameOf(entry.fileName || entry.filename || entry.name || "");
+    var fileName = explicitName || (kind === "files" || mime === "text/uri-list" ? parsedFileName : "") || "";
+    var imageExtension = /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i.test(fileName);
+    var rawImage = kind === "image" || (mime.indexOf("image/") === 0 && mime !== "text/uri-list" && kind !== "files");
+    if (!rawImage && mime.indexOf("image/") === 0 && kind !== "files")
+        rawImage = true;
+    var imageFile = !rawImage && (kind === "files" || mime === "text/uri-list")
+        && (parsedWidth > 0 && parsedHeight > 0 || imageExtension);
+    if (!rawImage && !imageFile)
+        return { isImage: false, width: 0, height: 0, format: format, ext: "", fileName: "", mimeType: "", kind: kind };
+
+    var ext = imageExtForFormat(format || fileName.replace(/^.*\./, ""), entry.mimeType);
+    var width = parsedWidth > 0 ? parsedWidth : 0;
+    var height = parsedHeight > 0 ? parsedHeight : 0;
+    if (!fileName) {
+        if (width > 0 && height > 0)
+            fileName = "image-" + width + "x" + height + "." + ext;
+        else
+            fileName = "image-" + (entry.id !== undefined && entry.id !== null ? String(entry.id) : "clipboard") + "." + ext;
+    }
+    var imageMime = imageMimeForFormat(format, entry.mimeType);
+    if (!imageMime && rawImage)
+        imageMime = mime;
+    if (!imageMime && fileName) {
+        var extName = (fileName.match(/\.([a-z0-9]+)$/i) || [])[1] || "";
+        imageMime = imageMimeForFormat(extName, entry.mimeType);
+    }
+    return {
+        isImage: true,
+        kind: imageFile ? "files" : "image",
+        width: width,
+        height: height,
+        format: format || ext,
+        ext: ext,
+        fileName: fileName,
+        mimeType: imageMime || mime,
+        sourceName: parsedFileName
+    };
+}
+
+// Fits an image inside maxWidth/maxHeight while preserving its exact aspect
+// ratio. Images are never enlarged, so small clipboard captures stay at their
+// native pixel size; tall images shrink to the height cap instead of cropping.
+function fitImageSize(naturalWidth, naturalHeight, maxWidth, maxHeight) {
+    var mw = Number(maxWidth);
+    var mh = Number(maxHeight);
+    if (!Number.isFinite(mw) || mw <= 0)
+        mw = 1;
+    if (!Number.isFinite(mh) || mh <= 0)
+        mh = 1;
+    var nw = Number(naturalWidth);
+    var nh = Number(naturalHeight);
+    if (!(Number.isFinite(nw) && nw > 0 && Number.isFinite(nh) && nh > 0)) {
+        var fallbackWidth = Math.min(mw, 240);
+        var fallbackHeight = Math.min(mh, Math.max(1, Math.round(fallbackWidth * 0.625)));
+        return { ok: false, width: fallbackWidth, height: fallbackHeight, scale: 0 };
+    }
+    var scale = Math.min(1, mw / nw, mh / nh);
+    return {
+        ok: true,
+        width: Math.max(1, Math.round(nw * scale)),
+        height: Math.max(1, Math.round(nh * scale)),
+        scale: scale
+    };
+}
+
 function formatSize(bytes) {
     var n = Number(bytes);
     if (!Number.isFinite(n) || n < 0)

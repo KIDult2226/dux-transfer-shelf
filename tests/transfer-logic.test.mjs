@@ -28,6 +28,8 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "classifyEntry",
     "normalizeEntry",
     "normalizeEntries",
+    "imageEntryInfo",
+    "fitImageSize",
     "formatSize",
     "parsePinnedLimitError",
     "guardSize",
@@ -99,6 +101,90 @@ test("normalizeEntry classifies text, html, files and images", () => {
     assert.equal(Logic.normalizeEntry({ id: "bad" }), null);
     assert.equal(Logic.normalizeEntry(null), null);
     assert.deepEqual(Logic.normalizeEntries([{ id: 1 }, { id: -2 }, { id: 3, mimeType: "text/html" }]).map(e => e.id), [1, 3]);
+});
+
+test("imageEntryInfo parses raw and file images with aspect, format and filename", () => {
+    const rawPng = Logic.imageEntryInfo(Logic.normalizeEntry({
+        id: 207, mimeType: "image/png", isImage: true,
+        preview: "[[ image 29 KiB png 258x129 ]]", size: 29431
+    }));
+    assert.equal(rawPng.isImage, true);
+    assert.equal(rawPng.kind, "image");
+    assert.equal(rawPng.width, 258);
+    assert.equal(rawPng.height, 129);
+    assert.equal(rawPng.format, "png");
+    assert.equal(rawPng.ext, "png");
+    assert.equal(rawPng.fileName, "image-258x129.png");
+    assert.equal(rawPng.mimeType, "image/png");
+
+    const rawJpeg = Logic.imageEntryInfo(Logic.normalizeEntry({
+        id: 204, mimeType: "image/jpeg", isImage: true,
+        preview: "[[ image 247 KiB jpeg 1265x1920 ]]", size: 253158
+    }));
+    assert.equal(rawJpeg.width, 1265);
+    assert.equal(rawJpeg.height, 1920);
+    assert.equal(rawJpeg.ext, "jpg");
+    assert.equal(rawJpeg.mimeType, "image/jpeg");
+    assert.equal(rawJpeg.fileName, "image-1265x1920.jpg");
+
+    const rawNoDims = Logic.imageEntryInfo(Logic.normalizeEntry({
+        id: 55, mimeType: "image/webp", isImage: true, preview: "[[ image 7 KiB webp ]]", size: 7000
+    }));
+    assert.equal(rawNoDims.isImage, true);
+    assert.equal(rawNoDims.width, 0);
+    assert.equal(rawNoDims.fileName, "image-55.webp");
+
+    const fileImage = Logic.imageEntryInfo(Logic.normalizeEntry({
+        id: 181, mimeType: "text/uri-list", isImage: true,
+        preview: "[[ file my photo.png png 802x1277 ]]", size: 100
+    }));
+    assert.equal(fileImage.isImage, true);
+    assert.equal(fileImage.kind, "files");
+    assert.equal(fileImage.width, 802);
+    assert.equal(fileImage.height, 1277);
+    assert.equal(fileImage.fileName, "my photo.png");
+    assert.equal(fileImage.mimeType, "image/png");
+
+    const explicitName = Logic.imageEntryInfo(Logic.normalizeEntry({
+        id: 182, mimeType: "text/uri-list", preview: "[[ file shown.jpg jpeg 10x20 ]]", size: 1
+    }));
+    assert.equal(explicitName.isImage, true);
+    assert.equal(explicitName.fileName, "shown.jpg");
+
+    assert.equal(Logic.imageEntryInfo(Logic.normalizeEntry({ id: 1, mimeType: "text/plain", preview: "hello" })).isImage, false);
+    assert.equal(Logic.imageEntryInfo(Logic.normalizeEntry({ id: 2, mimeType: "text/uri-list", preview: "[[ file report.pdf ]]", size: 3 })).isImage, false);
+    assert.equal(Logic.imageEntryInfo(null).isImage, false);
+});
+
+test("fitImageSize keeps real aspect ratio, never upscales and honors max height", () => {
+    const small = Logic.fitImageSize(258, 129, 310, 180);
+    assert.equal(small.ok, true);
+    assert.equal(small.width, 258);
+    assert.equal(small.height, 129);
+    assert.equal(small.scale, 1);
+
+    const portrait = Logic.fitImageSize(802, 1277, 310, 180);
+    assert.equal(portrait.width, 113);
+    assert.equal(portrait.height, 180);
+    assert.ok(portrait.width <= 310 && portrait.height <= 180);
+
+    const wide = Logic.fitImageSize(3661, 1140, 310, 180);
+    assert.equal(wide.width, 310);
+    assert.equal(wide.height, 97);
+
+    const max = Logic.fitImageSize(3840, 2559, 310, 180);
+    assert.equal(max.width, 270);
+    assert.equal(max.height, 180);
+
+    const tiny = Logic.fitImageSize(20, 10, 310, 180);
+    assert.equal(tiny.width, 20);
+    assert.equal(tiny.height, 10);
+
+    const unknown = Logic.fitImageSize(0, 0, 310, 180);
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.width, 240);
+    assert.equal(unknown.height, 150);
+    assert.ok(Logic.fitImageSize(NaN, 10, 5, 5).width <= 5);
 });
 
 test("size guard and 50 MiB limit", () => {

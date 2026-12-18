@@ -137,6 +137,46 @@ function edgeHandleSwipeThreshold(cardWidth) {
     return Math.max(44, Math.min(96, width * 0.18));
 }
 
+// Outward travel of the hide-by-swipe animation. It mirrors the shift used
+// by the open/close reveal so the card tracks the finger one-to-one over this
+// range and fades/scales to the same edge rest pose.
+function shelfHideShift(cardWidth) {
+	var width = Math.max(0, Number(cardWidth) || 0);
+	return Math.min(132, width * 0.42);
+}
+
+// Outward swipe distance needed to finish hiding on release.
+function shelfHideThreshold(cardWidth) {
+	return Math.max(36, Math.min(84, shelfHideShift(cardWidth) * 0.42));
+}
+
+function shelfHideProgress(distance, cardWidth) {
+	var shift = shelfHideShift(cardWidth);
+	if (!(shift > 0))
+		return 0;
+	var d = Number(distance);
+	if (!Number.isFinite(d))
+		return 0;
+	return clamp(d / shift, 0, 1);
+}
+
+// Ignore a tiny fingertip/lift retraction (up to 12 logical px) when deciding
+// whether to finish the hide, while still letting a deliberate pull-back
+// cancel the gesture.
+function shelfHideReleaseDistance(peak, current) {
+	var p = Math.max(0, Number(peak) || 0);
+	var c = Math.max(0, Number(current) || 0);
+	return c >= p - 12 ? Math.max(p, c) : c;
+}
+
+function shelfHideShouldAccept(peak, current, outwardVelocity, cardWidth) {
+	var distance = shelfHideReleaseDistance(peak, current);
+	var threshold = shelfHideThreshold(cardWidth);
+	var velocity = Number(outwardVelocity) || 0;
+	return distance >= threshold
+		|| (distance >= threshold * 0.55 && velocity >= 850);
+}
+
 function baseMime(mimeType) {
     return String(mimeType || "").split(";")[0].trim().toLowerCase();
 }

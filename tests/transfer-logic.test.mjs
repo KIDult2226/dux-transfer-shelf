@@ -20,6 +20,11 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "edgeHandleOnLeft",
     "edgeHandleY",
     "edgeHandleSwipeThreshold",
+    "shelfHideShift",
+    "shelfHideThreshold",
+    "shelfHideProgress",
+    "shelfHideReleaseDistance",
+    "shelfHideShouldAccept",
     "classifyEntry",
     "normalizeEntry",
     "normalizeEntries",
@@ -551,4 +556,34 @@ test("edge handle vertical position covers the top-to-bottom travel range", () =
     assert.equal(Logic.edgeHandleY(800, 112, -20), 0);
     assert.equal(Logic.edgeHandleY(100, 112, 50), 0);
     assert.equal(Logic.edgeHandleY(800, 112, NaN), 344);
+});
+
+test("shelf hide swipe mirrors reveal travel and tolerates lift jitter", () => {
+    assert.equal(Logic.shelfHideShift(360), 132);
+    assert.equal(Math.round(Logic.shelfHideShift(240) * 100) / 100, 100.8);
+    assert.equal(Logic.shelfHideShift(0), 0);
+    assert.equal(Logic.shelfHideShift(-20), 0);
+
+    const threshold = Logic.shelfHideThreshold(360);
+    assert.ok(threshold > 40 && threshold < 70, `threshold ${threshold}`);
+    assert.equal(Logic.shelfHideThreshold(0), 36);
+
+    assert.equal(Logic.shelfHideProgress(0, 360), 0);
+    assert.equal(Logic.shelfHideProgress(66, 360), 0.5);
+    assert.equal(Logic.shelfHideProgress(132, 360), 1);
+    assert.equal(Logic.shelfHideProgress(500, 360), 1);
+    assert.equal(Logic.shelfHideProgress(-10, 360), 0);
+    assert.equal(Logic.shelfHideProgress(NaN, 360), 0);
+    assert.equal(Logic.shelfHideProgress(20, 0), 0);
+
+    // A fingertip retraction of up to 12 px at lift keeps the peak decision.
+    assert.equal(Logic.shelfHideReleaseDistance(60, 50), 60);
+    assert.equal(Logic.shelfHideReleaseDistance(60, 48), 60);
+    assert.equal(Logic.shelfHideReleaseDistance(60, 47), 47);
+    assert.equal(Logic.shelfHideShouldAccept(threshold + 2, threshold - 8, 0, 360), true);
+    assert.equal(Logic.shelfHideShouldAccept(threshold + 20, threshold - 20, 0, 360), false);
+    assert.equal(Logic.shelfHideShouldAccept(threshold - 2, threshold - 2, 0, 360), false);
+    assert.equal(Logic.shelfHideShouldAccept(threshold * 0.58, threshold * 0.58, 900, 360), true);
+    assert.equal(Logic.shelfHideShouldAccept(threshold * 0.58, threshold * 0.58, 600, 360), false);
+    assert.equal(Logic.shelfHideShouldAccept(threshold * 0.4, threshold * 0.4, 2000, 360), false);
 });

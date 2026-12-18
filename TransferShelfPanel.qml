@@ -72,6 +72,13 @@ PanelWindow {
     property real handleDragInward: 0
     property real panelReveal: 0
     property real handleReveal: 0
+    property bool hideDragging: false
+    property bool hideCommitting: false
+    property bool hideCommitted: false
+    property bool hideInstant: false
+    property real hidePeak: 0
+    property real hideOffset: 0
+    property real hideProgress: 0
     readonly property bool previewMode: shelf.daemon ? shelf.daemon.previewActive === true : false
     readonly property bool panelExpanded: (shelf.panelOpen && !shelf.collapsed) || shelf.previewMode
     readonly property bool externalDragActive: shelf.daemon ? (shelf.daemon.externalDragActive === true && (String(shelf.daemon.activeScreen || "") === "" || String(shelf.daemon.activeScreen || "") === shelf.screenName)) : false
@@ -93,10 +100,17 @@ PanelWindow {
     readonly property real handleFollowLimit: Math.max(96, Math.min(150, shelf.cardW * 0.35))
     readonly property bool handleOnLeft: Logic.edgeHandleOnLeft(shelf.settingEdgeHandleSide, shelf.cardOnLeftHalf)
     readonly property real handleVisualX: shelf.handleX + (shelf.handleOnLeft ? shelf.handleSlide : -shelf.handleSlide)
-    readonly property real cardShiftX: (1 - shelf.cardReveal) * (shelf.cardOnLeftHalf ? -1 : 1) * Math.min(132, shelf.cardW * 0.42)
+    readonly property real hideShift: Logic.shelfHideShift(shelf.cardW)
+    readonly property real hideThreshold: Logic.shelfHideThreshold(shelf.cardW)
+    readonly property real hideDirection: shelf.cardOnLeftHalf ? -1 : 1
+    readonly property real hideVisual: Math.max(0, Math.min(1, shelf.hideProgress))
+    readonly property real cardShiftX: (1 - shelf.cardReveal) * (shelf.cardOnLeftHalf ? -1 : 1) * Logic.shelfHideShift(shelf.cardW)
     readonly property real expandedX: shelf.posX + shelf.cardShiftX
     readonly property real cardVisualX: shelf.expandedX * (1 - shelf.peekReveal) + shelf.peekX * shelf.peekReveal
-    readonly property real cardVisualScale: (0.94 + 0.06 * shelf.visualReveal) * (shelf.dropHover ? 1.018 : shelf.pinnedDropHover ? 1.01 : 1)
+        + shelf.hideDirection * shelf.hideShift * shelf.hideVisual
+    readonly property real cardVisualScale: (0.94 + 0.06 * shelf.visualReveal) * (1 - 0.06 * shelf.hideVisual)
+        * (shelf.dropHover ? 1.018 : shelf.pinnedDropHover ? 1.01 : 1)
+    readonly property real cardVisualOpacity: shelf.visualReveal * (1 - shelf.hideVisual)
     property bool cardOnLeftHalf: true
 
     Behavior on panelReveal {
@@ -119,7 +133,20 @@ PanelWindow {
         enabled: !Theme.reduceMotion
         NumberAnimation { duration: shelf.handleDragging ? 90 : 230; easing.type: Easing.OutCubic }
     }
-    onPanelExpandedChanged: shelf.panelReveal = shelf.panelExpanded ? 1 : 0
+    Behavior on hideProgress {
+        enabled: !Theme.reduceMotion && !shelf.hideInstant
+        NumberAnimation { duration: shelf.hideDragging ? 60 : 180; easing.type: Easing.OutCubic }
+    }
+    onPanelExpandedChanged: {
+        shelf.panelReveal = shelf.panelExpanded ? 1 : 0;
+        if (shelf.panelExpanded && !shelf.hideDragging && !shelf.hideCommitting)
+            shelf.resetHideState();
+    }
+    onPanelRevealChanged: {
+        if (!shelf.panelExpanded && shelf.panelReveal <= 0.001
+                && (shelf.hideDragging || shelf.hideCommitting || shelf.hideCommitted || shelf.hideProgress > 0.001))
+            shelf.resetHideState();
+    }
     onExternalDragPeekActiveChanged: shelf.peekReveal = shelf.externalDragPeekActive ? 1 : 0
     onExternalDragActiveChanged: {
         if (!shelf.externalDragActive) {
@@ -356,6 +383,13 @@ PanelWindow {
     }
 
     Timer {
+        id: hideCommitTimer
+        interval: Theme.reduceMotion ? 0 : 200
+        repeat: false
+        onTriggered: shelf.finishHideCommit()
+    }
+
+    Timer {
         id: peekCollapseTimer
         interval: 180
         repeat: false
@@ -399,6 +433,80 @@ PanelWindow {
             shelf.daemon.openShelfOn(shelf.screenName);
         else
             shelf.daemon.openShelf();
+    }
+
+    function beginHideDrag() {
+        shelf.hideDragging = true;
+        shelf.hideCommitting = false;
+        shelf.hideCommitted = false;
+        shelf.hidePeak = 0;
+        shelf.hideOffset = 0;
+        shelf.hideProgress = 0;
+    }
+
+    function updateHideDrag(xTranslation) {
+        if (!shelf.hideDragging)
+            return;
+        const raw = shelf.hideDirection * Number(xTranslation || 0);
+        const distance = Math.max(0, Math.min(shelf.hideShift, raw));
+        shelf.hideOffset = distance;
+        if (distance > shelf.hidePeak)
+            shelf.hidePeak = distance;
+        shelf.hideProgress = Logic.shelfHideProgress(distance, shelf.cardW);
+    }
+
+    function finishHideDrag(velocityX) {
+        if (!shelf.hideDragging)
+            return;
+        const outwardVelocity = shelf.hideDirection * Number(velocityX || 0);
+        const accept = Logic.shelfHideShouldAccept(shelf.hidePeak, shelf.hideOffset, outwardVelocity, shelf.cardW);
+        shelf.hideDragging = false;
+        shelf.hidePeak = 0;
+        shelf.hideOffset = 0;
+        if (accept) {
+            shelf.hideCommitting = true;
+            shelf.hideProgress = 1;
+            hideCommitTimer.restart();
+        } else {
+            shelf.hideProgress = 0;
+        }
+    }
+
+    function finishHideCommit() {
+        if (!shelf.hideCommitting)
+            return;
+        shelf.hideCommitting = false;
+        shelf.hideCommitted = true;
+        if (shelf.daemon && shelf.panelOpen) {
+            if (typeof shelf.daemon.setCollapsed === "function")
+                shelf.daemon.setCollapsed(true);
+            else
+                shelf.daemon.closeShelf();
+        }
+        if (!shelf.panelExpanded && shelf.panelReveal <= 0.001)
+            shelf.resetHideState();
+    }
+
+    function cancelHideGesture() {
+        hideCommitTimer.stop();
+        shelf.hideDragging = false;
+        shelf.hideCommitting = false;
+        shelf.hideCommitted = false;
+        shelf.hidePeak = 0;
+        shelf.hideOffset = 0;
+        shelf.hideProgress = 0;
+    }
+
+    function resetHideState() {
+        hideCommitTimer.stop();
+        shelf.hideDragging = false;
+        shelf.hideCommitting = false;
+        shelf.hideCommitted = false;
+        shelf.hidePeak = 0;
+        shelf.hideOffset = 0;
+        shelf.hideInstant = true;
+        shelf.hideProgress = 0;
+        shelf.hideInstant = false;
     }
 
     function cancelHandleSwipe() {
@@ -1057,6 +1165,7 @@ PanelWindow {
             shelf.handleDragging = false;
             shelf.handleSlide = 0;
             shelf.handleSwipeProgress = 0;
+            shelf.cancelHideGesture();
             shelf.busyImport = false;
             springOpenTimer.stop();
             swipeReleaseTimer.stop();
@@ -1148,7 +1257,9 @@ PanelWindow {
     // None -> OnDemand does not receive focus until another pointer press.
     WlrLayershell.keyboardFocus: (shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    readonly property bool blurActive: (shelf.panelExpanded || shelf.externalDragPeekActive) && shelf.visualReveal > 0.05 && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
+    readonly property bool blurActive: (shelf.panelExpanded || shelf.externalDragPeekActive)
+        && shelf.cardVisualOpacity > 0.05
+        && BlurService.enabled && BlurService.available && Theme.floatingWindowSurface.a < 1
 
     readonly property bool searchInteractive: shelf.panelOpen && (shelf.searchOpen || shelf.searchActive) && !shelf.collapsed
 
@@ -1425,7 +1536,7 @@ PanelWindow {
         color: Theme.floatingWindowSurface
         border.width: 1
         border.color: Theme.outlineMedium
-        opacity: shelf.visualReveal
+        opacity: shelf.cardVisualOpacity
         scale: shelf.cardVisualScale
         transformOrigin: Item.Center
         clip: true
@@ -1441,6 +1552,54 @@ PanelWindow {
         Behavior on height {
             enabled: shelf.previewMode && !Theme.reduceMotion
             NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+
+        // Swipe the whole card outward toward the screen edge it belongs to.
+        // The card follows the finger over the same travel/opacity/scale curve
+        // as the edge-handle reveal, in reverse. Vertical scrolls, taps, header
+        // repositioning, entry drags and the search field are left untouched.
+        DragHandler {
+            id: cardHideDrag
+            target: null
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+            dragThreshold: 18
+            yAxis.enabled: false
+            xAxis.enabled: true
+            xAxis.minimum: shelf.cardOnLeftHalf ? -shelf.hideShift : 0
+            xAxis.maximum: shelf.cardOnLeftHalf ? 0 : shelf.hideShift
+            enabled: shelf.panelExpanded && !shelf.previewMode
+                && !shelf.searchInteractive && !shelf.dragInProgress
+                && !shelf.dragging && !shelf.hideCommitting
+                && !shelf.externalDragActive
+            grabPermissions: PointerHandler.CanTakeOverFromItems
+                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            property bool interrupted: false
+
+            onActiveChanged: {
+                if (active) {
+                    interrupted = false;
+                    shelf.beginHideDrag();
+                    shelf.updateHideDrag(activeTranslation.x);
+                    return;
+                }
+                if (interrupted) {
+                    interrupted = false;
+                    shelf.cancelHideGesture();
+                    return;
+                }
+                shelf.finishHideDrag(centroid.velocity.x);
+            }
+
+            onActiveTranslationChanged: {
+                if (active)
+                    shelf.updateHideDrag(activeTranslation.x);
+            }
+
+            onCanceled: {
+                interrupted = true;
+                shelf.cancelHideGesture();
+            }
         }
 
         // Whole-sidebar drop target (normal drop; pinned tab is its own zone).

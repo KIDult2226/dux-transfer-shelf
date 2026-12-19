@@ -60,6 +60,12 @@ PanelWindow {
     property real appliedMargin: -1
     property int appliedLayoutWidth: -1
     property int appliedLayoutHeight: -1
+    property real appliedScreenW: -1
+    property real appliedScreenH: -1
+    property bool settingsReloading: false
+    property string _settingsSignature: "__uninitialized__"
+    readonly property var pluginSettingsSnapshot: SettingsData.pluginSettings
+    onPluginSettingsSnapshotChanged: shelf.syncSettingsFromStore()
     property bool dragging: false
     property real dragStartX: 0
     property real dragStartY: 0
@@ -236,9 +242,26 @@ PanelWindow {
         return I18n.trFor("transferShelf", "Click to copy + paste · Long-press to drag · Drop here to store");
     }
 
+    function syncSettingsFromStore() {
+        if (!shelf.pluginService)
+            return;
+        let signature = "{}";
+        try {
+            const settings = SettingsData.pluginSettings ? SettingsData.pluginSettings[shelf.pluginId] : null;
+            signature = JSON.stringify(settings || {});
+        } catch (error) {
+            signature = "{}";
+        }
+        if (signature === shelf._settingsSignature)
+            return;
+        shelf._settingsSignature = signature;
+        shelf.reloadSettings();
+    }
+
     function reloadSettings() {
         if (!shelf.pluginService)
             return;
+        shelf.settingsReloading = true;
         const load = function (key, fallback) {
             const value = shelf.pluginService.loadPluginData(shelf.pluginId, key, fallback);
             return value === undefined || value === null ? fallback : value;
@@ -265,6 +288,9 @@ PanelWindow {
         shelf.dragImageMaxMiB = Math.max(1, Math.min(50, Number.isFinite(dragMiB) ? dragMiB : 16));
         const imageHeight = Number(load("imageMaxHeight", 180));
         shelf.imageMaxHeight = Math.round(Math.max(60, Math.min(400, Number.isFinite(imageHeight) ? imageHeight : 180)));
+        shelf.settingsReloading = false;
+        if (!shelf.dragging && shelf.hasUsableScreen())
+            shelf.loadPosition();
     }
 
     // ── Position persistence ────────────────────────────────────────────────
@@ -297,6 +323,8 @@ PanelWindow {
         shelf.appliedMargin = shelf.settingMargin;
         shelf.appliedLayoutWidth = shelf.settingWidth;
         shelf.appliedLayoutHeight = shelf.settingHeight;
+        shelf.appliedScreenW = shelf.screenW;
+        shelf.appliedScreenH = shelf.screenH;
         shelf.syncCardSide();
     }
 
@@ -307,20 +335,26 @@ PanelWindow {
         shelf.posX = p.x;
         shelf.posY = p.y;
         shelf.appliedMargin = shelf.settingMargin;
+        shelf.appliedScreenW = shelf.screenW;
+        shelf.appliedScreenH = shelf.screenH;
         shelf.syncCardSide();
     }
 
     function updatePositionForGeometry() {
-        if (!shelf.hasUsableScreen())
+        if (shelf.settingsReloading || !shelf.hasUsableScreen())
             return;
+        const geometryChanged = Math.abs(shelf.appliedScreenW - shelf.screenW) > 0.5
+            || Math.abs(shelf.appliedScreenH - shelf.screenH) > 0.5;
         const settingsChanged = !shelf.posReady
             || Math.abs(shelf.appliedMargin - shelf.settingMargin) > 0.001
             || shelf.appliedLayoutWidth !== shelf.settingWidth
             || shelf.appliedLayoutHeight !== shelf.settingHeight;
-        if (settingsChanged) {
+        if (settingsChanged || geometryChanged) {
             // Re-derive from the saved normalized position so changing the
-            // screen margin or card size never accumulates prior offsets.
-            shelf.loadPosition();
+            // screen margin, card size, output orientation or login-session
+            // geometry never leaves a coordinate clamped for the old screen.
+            if (!shelf.dragging)
+                shelf.loadPosition();
             return;
         }
         if (!shelf.dragging)
@@ -334,6 +368,8 @@ PanelWindow {
         shelf.appliedMargin = shelf.settingMargin;
         shelf.appliedLayoutWidth = shelf.settingWidth;
         shelf.appliedLayoutHeight = shelf.settingHeight;
+        shelf.appliedScreenW = shelf.screenW;
+        shelf.appliedScreenH = shelf.screenH;
         shelf.pluginService.savePluginData(shelf.pluginId, Logic.positionKey(shelf.screenName), normalized);
     }
 
@@ -1193,7 +1229,7 @@ PanelWindow {
 
     Component.onCompleted: {
         DMSService.addSubscription("clipboard");
-        shelf.reloadSettings();
+        shelf.syncSettingsFromStore();
         shelf.updatePositionForGeometry();
         shelf.panelReveal = shelf.panelExpanded ? 1 : 0;
         shelf.handleReveal = shelf.handleActive ? 1 : 0;
@@ -1220,7 +1256,7 @@ PanelWindow {
 
         function onPluginDataChanged(changedPluginId) {
             if (changedPluginId === shelf.pluginId)
-                shelf.reloadSettings();
+                shelf.syncSettingsFromStore();
         }
     }
 

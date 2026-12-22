@@ -52,6 +52,12 @@ FocusScope {
     property bool dragInProgress: false
     property int dragEntryId: -1
     property var pendingDragLaunch: null
+    property bool dragLaunchRequested: false
+    property bool nativeDragActive: false
+    property bool dragGhostVisible: false
+    property real dragGhostAnchorX: 0
+    property real dragGhostAnchorY: 0
+    property string dragGhostKind: "text"
     property int activeImageLoads: 0
     property var imageQueue: []
     property var imagePending: ({})
@@ -59,7 +65,6 @@ FocusScope {
     property int _fetchSeq: 0
     property string dragGhostPreview: ""
     property string dragGhostImage: ""
-    property bool dragGhostIsImage: false
 
     readonly property var currentEntries: root.activeTab === "pinned" ? root.pinnedEntries : root.recents
     readonly property string statusText: {
@@ -372,16 +377,27 @@ FocusScope {
     }
 
     // ── Drag-out (same MIME payloads as the sidebar) ───────────────────────
+    function setDragGhost(kind, imageSource, label) {
+        root.dragGhostKind = kind === "image" || kind === "files" ? kind : "text";
+        root.dragGhostPreview = label || "";
+        root.dragGhostImage = root.dragGhostKind === "image" ? (imageSource || "") : "";
+    }
+
     function cancelDrag() {
         const id = root.dragEntryId;
         root.pendingDragLaunch = null;
+        root.dragLaunchRequested = false;
+        root.nativeDragActive = false;
         root.dragInProgress = false;
         root.dragEntryId = -1;
         if (dragLauncher)
             dragLauncher.cancel();
+        root.dragGhostVisible = false;
+        root.dragGhostAnchorX = 0;
+        root.dragGhostAnchorY = 0;
+        root.dragGhostKind = "text";
         root.dragGhostPreview = "";
         root.dragGhostImage = "";
-        root.dragGhostIsImage = false;
         if (id > 0)
             dragPrep.discard(id);
     }
@@ -396,6 +412,14 @@ FocusScope {
         dragPrep.discard(entry.id);
     }
 
+    function requestEntryDrag(entry) {
+        if (!root.dragInProgress || !entry || root.dragEntryId !== entry.id)
+            return;
+        root.dragLaunchRequested = true;
+        if (root.pendingDragLaunch)
+            root.flushPendingDrag();
+    }
+
     function abortEntryDrag(entry) {
         if (!root.dragInProgress || (entry && root.dragEntryId !== entry.id))
             return;
@@ -406,20 +430,23 @@ FocusScope {
 
     function flushPendingDrag() {
         const job = root.pendingDragLaunch;
-        if (!job || !root.dragInProgress)
+        if (!job || !root.dragInProgress || !root.dragLaunchRequested)
             return;
-        if (job.isImage && job.imageUrl !== "" && !dragGhost.imageReady)
+        if (job.ghostKind === "image" && job.imageUrl !== "" && !dragGhost.imageReady)
             return;
         root.pendingDragLaunch = null;
         const entryId = root.dragEntryId;
         const host = root.dragHost || null;
-        dragLauncher.launch(host, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
+        const started = dragLauncher.launch(host, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
             root.dragInProgress = false;
             root.dragEntryId = -1;
             root.pendingDragLaunch = null;
+            root.dragLaunchRequested = false;
+            root.nativeDragActive = false;
+            root.dragGhostVisible = false;
+            root.dragGhostKind = "text";
             root.dragGhostPreview = "";
             root.dragGhostImage = "";
-            root.dragGhostIsImage = false;
             dragPrep.discard(entryId);
             root.scheduleRefresh();
             if (host && typeof host.instantClose === "function") {
@@ -432,23 +459,27 @@ FocusScope {
             }
             return false;
         });
+        if (!started) {
+            root.cancelDrag();
+            root.showError(I18n.trFor("transferShelf", "Something went wrong"));
+        }
     }
 
-    function launchDrag(entry, mimeData, isImage, imageUrl) {
+    function launchDrag(entry, mimeData, ghostKind, imageUrl, label) {
+        const info = Logic.dragGhostInfo(entry);
+        root.setDragGhost(ghostKind, imageUrl || (ghostKind === "image" ? (root.imageThumbCache[entry.id] || "") : ""), label || info.label);
         root.pendingDragLaunch = {
             "entryId": entry.id,
             "mimeData": mimeData,
-            "isImage": isImage === true,
-            "imageUrl": imageUrl || ""
+            "ghostKind": root.dragGhostKind,
+            "imageUrl": ghostKind === "image" ? (imageUrl || "") : ""
         };
-        root.dragGhostIsImage = isImage === true;
-        root.dragGhostImage = isImage ? (imageUrl || "") : "";
-        root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        if (!isImage || !imageUrl || dragGhost.imageReady)
-            Qt.callLater(root.flushPendingDrag);
+        if (!root.dragLaunchRequested)
+            return;
+        Qt.callLater(root.flushPendingDrag);
     }
 
-    function beginEntryDrag(entry) {
+    function beginEntryDrag(entry, anchor, fallbackImageUrl) {
         if (!entry || root.dragInProgress)
             return;
         if (!root.clipboardAvailable) {
@@ -457,9 +488,15 @@ FocusScope {
         }
         root.dragInProgress = true;
         root.dragEntryId = entry.id;
-        root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        root.dragGhostImage = "";
-        root.dragGhostIsImage = false;
+        root.dragLaunchRequested = false;
+        root.nativeDragActive = false;
+        root.dragGhostAnchorX = anchor ? anchor.x : root.width / 2;
+        root.dragGhostAnchorY = anchor ? anchor.y : root.height / 2;
+        const info = Logic.dragGhostInfo(entry);
+        const imageCard = Logic.imageEntryInfo(entry).isImage === true;
+        const thumb = imageCard ? (root.imageThumbCache[entry.id] || fallbackImageUrl || "") : "";
+        root.setDragGhost(imageCard ? "image" : info.kind, thumb, info.label);
+        root.dragGhostVisible = true;
 
         dragPrep.resolve(entry, function (prepared) {
             if (!root.dragInProgress || root.dragEntryId !== entry.id)
@@ -478,7 +515,14 @@ FocusScope {
                     root.showError(built.error || "Drag failed");
                     return;
                 }
-                root.launchDrag(entry, built.mimeData, false, "");
+                const imageCard = Logic.imageEntryInfo(entry).isImage === true;
+                root.launchDrag(
+                    entry,
+                    built.mimeData,
+                    imageCard ? "image" : "files",
+                    imageCard ? ((exportInfo && exportInfo.fileUrl) || "") : "",
+                    info.label
+                );
                 return;
             }
             if (plan.kind === "image") {
@@ -493,7 +537,13 @@ FocusScope {
                 }
                 if (built.skippedRawReason)
                     root.showNotice(built.skippedRawReason);
-                root.launchDrag(entry, built.mimeData, true, (exportInfo && exportInfo.fileUrl) || "");
+                root.launchDrag(
+                    entry,
+                    built.mimeData,
+                    "image",
+                    (exportInfo && exportInfo.fileUrl) || "",
+                    info.label
+                );
                 return;
             }
             const built = Logic.buildTextMimeData(entry, prepared.full);
@@ -502,7 +552,7 @@ FocusScope {
                 root.showError(built.error || "Drag failed");
                 return;
             }
-            root.launchDrag(entry, built.mimeData, false, "");
+            root.launchDrag(entry, built.mimeData, "text", "", info.label);
         });
     }
 
@@ -1098,24 +1148,35 @@ FocusScope {
     }
 
     // ── Drag ghost / native launcher ───────────────────────────────────────
+    // Visible as soon as the long press reaches full; hides when the native
+    // drag takes over after movement begins.
     Rectangle {
         id: dragGhost
+        property string kind: root.dragGhostKind
         property string previewText: root.dragGhostPreview
-        property bool isImage: root.dragGhostIsImage
         property string imageSource: root.dragGhostImage
-        readonly property bool imageReady: !dragGhost.isImage || dragGhost.imageSource === ""
+        readonly property bool isImage: kind === "image"
+        readonly property bool imageReady: !isImage || imageSource === ""
             || ghostImage.status === Image.Ready || ghostImage.status === Image.Error
 
-        x: -9999
-        y: -9999
-        visible: true
-        width: isImage ? 112 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
+        x: Math.max(4, Math.min(root.width - width - 4, root.dragGhostAnchorX - width / 2))
+        y: Math.max(4, Math.min(root.height - height - 4, root.dragGhostAnchorY - height - 14))
+        z: 200
+        enabled: false
+        visible: root.dragGhostVisible
+        opacity: visible ? 1 : 0
+        width: isImage ? 112 : Math.min(240, ghostRow.implicitWidth + Theme.spacingM * 2)
         height: isImage ? 84 : 40
         radius: Theme.cornerRadiusL
         color: Theme.chipSurface
         border.width: isImage ? 2 : Theme.outlineWidth
         border.color: Theme.primary
         clip: true
+
+        Behavior on opacity {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 90 }
+        }
 
         Image {
             id: ghostImage
@@ -1144,16 +1205,29 @@ FocusScope {
             color: Theme.primary
         }
 
-        StyledText {
-            id: ghostText
+        Row {
+            id: ghostRow
             anchors.centerIn: parent
-            width: Math.min(200, implicitWidth)
+            spacing: Theme.spacingS
             visible: !dragGhost.isImage
-            text: dragGhost.previewText
-            color: Theme.surfaceText
-            font.pixelSize: Theme.fontSizeSmall
-            elide: Text.ElideRight
-            maximumLineCount: 1
+
+            DIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: dragGhost.kind === "files" ? "insert_drive_file" : "notes"
+                size: 18
+                color: Theme.primary
+            }
+
+            StyledText {
+                id: ghostText
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(180, implicitWidth)
+                text: dragGhost.previewText
+                color: Theme.surfaceText
+                font.pixelSize: Theme.fontSizeSmall
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
         }
     }
 
@@ -1171,5 +1245,10 @@ FocusScope {
         visible: true
         opacity: 0
         supportedActions: Qt.CopyAction
+
+        onDragStarted: {
+            root.nativeDragActive = true;
+            root.dragGhostVisible = false;
+        }
     }
 }

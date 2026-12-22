@@ -27,6 +27,7 @@ PanelWindow {
     // first open does not get stuck at the 16 px clamp with a bogus size.
     readonly property real screenW: (screen && screen.width > 0) ? screen.width : width
     readonly property real screenH: (screen && screen.height > 0) ? screen.height : height
+    readonly property bool isOverlayWindow: true
     readonly property bool panelOpen: shelf.daemon ? (shelf.daemon.shelfOpen === true && String(shelf.daemon.activeScreen || "") === shelf.screenName) : false
     readonly property bool collapsed: shelf.daemon ? shelf.daemon.shelfCollapsed === true : false
 
@@ -208,6 +209,12 @@ PanelWindow {
     property bool dragInProgress: false
     property int dragEntryId: -1
     property var pendingDragLaunch: null
+    property bool dragLaunchRequested: false
+    property bool nativeDragActive: false
+    property bool dragGhostVisible: false
+    property real dragGhostAnchorX: 0
+    property real dragGhostAnchorY: 0
+    property string dragGhostKind: "text"
 
     property int activeImageLoads: 0
     property var imageQueue: []
@@ -218,7 +225,6 @@ PanelWindow {
     property int _fetchSeq: 0
     property string dragGhostPreview: ""
     property string dragGhostImage: ""
-    property bool dragGhostIsImage: false
 
     readonly property var currentEntries: shelf.activeTab === "pinned" ? shelf.pinnedEntries : shelf.recents
     readonly property string statusText: {
@@ -880,16 +886,27 @@ PanelWindow {
     }
 
     // ── Drag-out ────────────────────────────────────────────────────────────
+    function setDragGhost(kind, imageSource, label) {
+        shelf.dragGhostKind = kind === "image" || kind === "files" ? kind : "text";
+        shelf.dragGhostPreview = label || "";
+        shelf.dragGhostImage = shelf.dragGhostKind === "image" ? (imageSource || "") : "";
+    }
+
     function cancelDrag() {
         const id = shelf.dragEntryId;
         shelf.pendingDragLaunch = null;
+        shelf.dragLaunchRequested = false;
+        shelf.nativeDragActive = false;
         shelf.dragInProgress = false;
         shelf.dragEntryId = -1;
         if (dragLauncher)
             dragLauncher.cancel();
+        shelf.dragGhostVisible = false;
+        shelf.dragGhostAnchorX = 0;
+        shelf.dragGhostAnchorY = 0;
+        shelf.dragGhostKind = "text";
         shelf.dragGhostPreview = "";
         shelf.dragGhostImage = "";
-        shelf.dragGhostIsImage = false;
         if (id > 0)
             dragPrep.discard(id);
     }
@@ -902,6 +919,14 @@ PanelWindow {
         if (shelf.dragInProgress || !entry || entry.id <= 0)
             return;
         dragPrep.discard(entry.id);
+    }
+
+    function requestEntryDrag(entry) {
+        if (!shelf.dragInProgress || !entry || shelf.dragEntryId !== entry.id)
+            return;
+        shelf.dragLaunchRequested = true;
+        if (shelf.pendingDragLaunch)
+            shelf.flushPendingDrag();
     }
 
     function abortEntryDrag(entry) {
@@ -917,41 +942,48 @@ PanelWindow {
 
     function flushPendingDrag() {
         const job = shelf.pendingDragLaunch;
-        if (!job || !shelf.dragInProgress)
+        if (!job || !shelf.dragInProgress || !shelf.dragLaunchRequested)
             return;
-        if (job.isImage && job.imageUrl !== "" && !dragGhost.imageReady)
+        if (job.ghostKind === "image" && job.imageUrl !== "" && !dragGhost.imageReady)
             return;
         shelf.pendingDragLaunch = null;
         shelf.releaseSearchFocus();
         const entryId = shelf.dragEntryId;
-        dragLauncher.launch(null, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
+        const started = dragLauncher.launch(null, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
             shelf.dragInProgress = false;
             shelf.dragEntryId = -1;
             shelf.pendingDragLaunch = null;
+            shelf.dragLaunchRequested = false;
+            shelf.nativeDragActive = false;
+            shelf.dragGhostVisible = false;
+            shelf.dragGhostKind = "text";
             shelf.dragGhostPreview = "";
             shelf.dragGhostImage = "";
-            shelf.dragGhostIsImage = false;
             dragPrep.discard(entryId);
             shelf.scheduleRefresh();
             return false;
         });
+        if (!started) {
+            shelf.cancelDrag();
+            shelf.showError(I18n.trFor("transferShelf", "Something went wrong"));
+        }
     }
 
-    function launchDrag(entry, mimeData, isImage, imageUrl) {
+    function launchDrag(entry, mimeData, ghostKind, imageUrl, label) {
+        const info = Logic.dragGhostInfo(entry);
+        shelf.setDragGhost(ghostKind, imageUrl || (ghostKind === "image" ? (shelf.imageThumbCache[entry.id] || "") : ""), label || info.label);
         shelf.pendingDragLaunch = {
             "entryId": entry.id,
             "mimeData": mimeData,
-            "isImage": isImage === true,
-            "imageUrl": imageUrl || ""
+            "ghostKind": shelf.dragGhostKind,
+            "imageUrl": ghostKind === "image" ? (imageUrl || "") : ""
         };
-        shelf.dragGhostIsImage = isImage === true;
-        shelf.dragGhostImage = isImage ? (imageUrl || "") : "";
-        shelf.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        if (!isImage || !imageUrl || dragGhost.imageReady)
-            Qt.callLater(shelf.flushPendingDrag);
+        if (!shelf.dragLaunchRequested)
+            return;
+        Qt.callLater(shelf.flushPendingDrag);
     }
 
-    function beginEntryDrag(entry) {
+    function beginEntryDrag(entry, anchor, fallbackImageUrl) {
         if (!entry || shelf.dragInProgress)
             return;
         if (!shelf.clipboardAvailable) {
@@ -960,9 +992,15 @@ PanelWindow {
         }
         shelf.dragInProgress = true;
         shelf.dragEntryId = entry.id;
-        shelf.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        shelf.dragGhostImage = "";
-        shelf.dragGhostIsImage = false;
+        shelf.dragLaunchRequested = false;
+        shelf.nativeDragActive = false;
+        shelf.dragGhostAnchorX = anchor ? anchor.x : shelf.posX + shelf.cardW / 2;
+        shelf.dragGhostAnchorY = anchor ? anchor.y : shelf.posY + shelf.cardH / 2;
+        const info = Logic.dragGhostInfo(entry);
+        const imageCard = Logic.imageEntryInfo(entry).isImage === true;
+        const thumb = imageCard ? (shelf.imageThumbCache[entry.id] || fallbackImageUrl || "") : "";
+        shelf.setDragGhost(imageCard ? "image" : info.kind, thumb, info.label);
+        shelf.dragGhostVisible = true;
         shelf.releaseSearchFocus();
 
         dragPrep.resolve(entry, function (prepared) {
@@ -982,7 +1020,14 @@ PanelWindow {
                     shelf.showError(built.error || "Drag failed");
                     return;
                 }
-                shelf.launchDrag(entry, built.mimeData, false, "");
+                const imageCard = Logic.imageEntryInfo(entry).isImage === true;
+                shelf.launchDrag(
+                    entry,
+                    built.mimeData,
+                    imageCard ? "image" : "files",
+                    imageCard ? ((exportInfo && exportInfo.fileUrl) || "") : "",
+                    info.label
+                );
                 return;
             }
             if (plan.kind === "image") {
@@ -997,7 +1042,13 @@ PanelWindow {
                 }
                 if (built.skippedRawReason)
                     shelf.showNotice(built.skippedRawReason);
-                shelf.launchDrag(entry, built.mimeData, true, (exportInfo && exportInfo.fileUrl) || "");
+                shelf.launchDrag(
+                    entry,
+                    built.mimeData,
+                    "image",
+                    (exportInfo && exportInfo.fileUrl) || "",
+                    info.label
+                );
                 return;
             }
             const built = Logic.buildTextMimeData(entry, prepared.full);
@@ -1006,7 +1057,7 @@ PanelWindow {
                 shelf.showError(built.error || "Drag failed");
                 return;
             }
-            shelf.launchDrag(entry, built.mimeData, false, "");
+            shelf.launchDrag(entry, built.mimeData, "text", "", info.label);
         });
     }
 
@@ -2166,26 +2217,37 @@ PanelWindow {
     }
 
     // ── Drag-out ghost and launcher ─────────────────────────────────────────
+    // Visible as soon as the long press reaches full: it confirms the entry is
+    // armed for drag-out before the finger moves. Once movement starts, the
+    // native drag takes over and this in-shelf preview hides.
     Rectangle {
         id: dragGhost
 
+        property string kind: shelf.dragGhostKind
         property string previewText: shelf.dragGhostPreview
-        property bool isImage: shelf.dragGhostIsImage
         property string imageSource: shelf.dragGhostImage
-        readonly property bool imageReady: !dragGhost.isImage || dragGhost.imageSource === ""
+        readonly property bool isImage: kind === "image"
+        readonly property bool imageReady: !isImage || imageSource === ""
             || ghostImage.status === Image.Ready || ghostImage.status === Image.Error
 
-        x: -9999
-        y: -9999
-        visible: true
-        opacity: 1
-        width: isImage ? 112 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
+        x: Math.max(4, Math.min(shelf.screenW - width - 4, shelf.dragGhostAnchorX - width / 2))
+        y: Math.max(4, Math.min(shelf.screenH - height - 4, shelf.dragGhostAnchorY - height - 14))
+        z: 200
+        enabled: false
+        visible: shelf.dragGhostVisible
+        opacity: visible ? 1 : 0
+        width: isImage ? 112 : Math.min(240, ghostRow.implicitWidth + Theme.spacingM * 2)
         height: isImage ? 84 : 40
         radius: Theme.cornerRadiusL
         color: Theme.chipSurface
         border.width: isImage ? 2 : Theme.outlineWidth
         border.color: Theme.primary
         clip: true
+
+        Behavior on opacity {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 90 }
+        }
 
         Image {
             id: ghostImage
@@ -2214,16 +2276,29 @@ PanelWindow {
             color: Theme.primary
         }
 
-        StyledText {
-            id: ghostText
+        Row {
+            id: ghostRow
             anchors.centerIn: parent
-            width: Math.min(200, implicitWidth)
+            spacing: Theme.spacingS
             visible: !dragGhost.isImage
-            text: dragGhost.previewText
-            color: Theme.surfaceText
-            font.pixelSize: Theme.fontSizeSmall
-            elide: Text.ElideRight
-            maximumLineCount: 1
+
+            DIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: dragGhost.kind === "files" ? "insert_drive_file" : "notes"
+                size: 18
+                color: Theme.primary
+            }
+
+            StyledText {
+                id: ghostText
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(180, implicitWidth)
+                text: dragGhost.previewText
+                color: Theme.surfaceText
+                font.pixelSize: Theme.fontSizeSmall
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
         }
     }
 
@@ -2241,5 +2316,10 @@ PanelWindow {
         visible: true
         opacity: 0
         supportedActions: Qt.CopyAction
+
+        onDragStarted: {
+            shelf.nativeDragActive = true;
+            shelf.dragGhostVisible = false;
+        }
     }
 }

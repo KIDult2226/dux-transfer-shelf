@@ -13,6 +13,7 @@ Rectangle {
     property bool _alive: true
     property bool _hovered: false
     property bool _longReady: false
+    property bool _nativeLaunched: false
     property bool _dragTriggered: false
     property bool _holding: false
     property real _holdProgress: 0
@@ -110,9 +111,9 @@ Rectangle {
         }
     }
 
-    // Long press (mouse and touch) arms the drag-out gesture. Releasing or
-    // scrolling before the threshold cancels it; after the threshold the panel
-    // builds the MIME payload and runs DDragLauncher.
+    // Long press (mouse and touch) arms the drag-out gesture. At the threshold
+    // the panel shows the floating ghost immediately; moving the finger then
+    // starts DDragLauncher's native drag, while releasing cancels it.
     PointHandler {
         id: hold
 
@@ -122,6 +123,7 @@ Rectangle {
         onActiveChanged: {
             if (active) {
                 root._longReady = false;
+                root._nativeLaunched = false;
                 root._dragTriggered = false;
                 root._holding = true;
                 root._holdProgress = 0;
@@ -148,10 +150,22 @@ Rectangle {
         }
 
         onPointChanged: {
-            if (!active || root._longReady)
+            if (!active)
                 return;
             const dx = point.scenePosition.x - root._pressScene.x;
             const dy = point.scenePosition.y - root._pressScene.y;
+            if (root._longReady) {
+                // The ghost appears at the long-press threshold; moving the
+                // finger a few pixels starts the native drag. Launching the
+                // native drag only after movement keeps the in-shelf ghost
+                // visible while the finger is still stationary.
+                if (!root._nativeLaunched && Math.hypot(dx, dy) >= 6) {
+                    root._nativeLaunched = true;
+                    if (root.panel && root.panel.requestEntryDrag)
+                        root.panel.requestEntryDrag(root.entry);
+                }
+                return;
+            }
             if (Math.hypot(dx, dy) > 24) {
                 holdTimer.stop();
                 holdPrefetchTimer.stop();
@@ -212,7 +226,14 @@ Rectangle {
             root._dragTriggered = true;
             if (root.panel && root.panel.prefetchEntryDrag)
                 root.panel.prefetchEntryDrag(root.entry);
-            root.panel.beginEntryDrag(root.entry);
+            let anchor = Qt.point(hold.point.scenePosition.x, hold.point.scenePosition.y);
+            if (root.panel && root.panel.isOverlayWindow !== true) {
+                try {
+                    anchor = root.mapToItem(root.panel, hold.point.position.x, hold.point.position.y);
+                } catch (error) {}
+            }
+            if (root.panel)
+                root.panel.beginEntryDrag(root.entry, anchor, root.thumbSource);
         }
     }
 
@@ -234,51 +255,6 @@ Rectangle {
         }
     }
 
-    // A clear, immediate "ready to drag" hint for image cards. Text drags
-    // already expose the native text-pill ghost right away; image cards used
-    // to wait for an async export/read without any obvious cue.
-    Rectangle {
-        id: dragReadyHint
-        visible: root.imageCard && root._longReady && root.panel && root.panel.dragInProgress === true
-        z: 10
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: Theme.spacingS + 4
-        width: dragReadyRow.implicitWidth + Theme.spacingM * 2
-        height: 28
-        radius: Theme.fullRadius(width, height)
-        color: Theme.withAlpha(Theme.floatingWindowSurface, 0.94)
-        border.width: 1
-        border.color: Theme.primary
-        enabled: false
-        opacity: visible ? 1 : 0
-
-        Behavior on opacity {
-            enabled: !Theme.reduceMotion
-            NumberAnimation { duration: 110 }
-        }
-
-        Row {
-            id: dragReadyRow
-            anchors.centerIn: parent
-            spacing: Theme.spacingXS
-
-            DIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                name: "drag_indicator"
-                size: 16
-                color: Theme.primary
-            }
-
-            StyledText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: I18n.trFor("transferShelf", "Drag to drag out")
-                font.pixelSize: Theme.fontSizeSmall
-                font.weight: Theme.fontWeightMedium
-                color: Theme.surfaceText
-            }
-        }
-    }
 
     // ── Compact thumbnail (text / HTML / ordinary files) ──────────────────
     Rectangle {

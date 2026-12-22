@@ -292,6 +292,33 @@ function baseNameOf(value) {
     return parts[parts.length - 1] || "";
 }
 
+// Picks the shape and label of the drag preview that appears as soon as a
+// long press arms drag-out. Image entries use their thumbnail, file entries a
+// file icon + filename, and text/html entries a text pill.
+function dragGhostInfo(entry) {
+    if (!entry || typeof entry !== "object")
+        return { kind: "text", label: "" };
+    var image = imageEntryInfo(entry);
+    if (image.isImage)
+        return { kind: "image", label: image.fileName || "image" };
+    var kind = entry.kind || classifyEntry(entry.mimeType, entry.isImage, entry.altMimeType);
+    if (kind === "image") {
+        var imageName = baseNameOf(entry.fileName || entry.filename || entry.name || "");
+        return { kind: "image", label: imageName || String(entry.preview || "").trim() || "image" };
+    }
+    var preview = String(entry.preview || "").trim();
+    if (kind === "files") {
+        var fileName = baseNameOf(entry.fileName || entry.filename || entry.name || "");
+        if (!fileName) {
+            var fileMatch = /^\[\[\s*file\s+(.+?)\s*\]\]$/i.exec(preview);
+            if (fileMatch)
+                fileName = baseNameOf(fileMatch[1]);
+        }
+        return { kind: "files", label: fileName || preview || baseMime(entry.mimeType) || "File" };
+    }
+    return { kind: "text", label: preview || baseMime(entry.mimeType) || "Text" };
+}
+
 // Describes image entries from both raw image clipboard payloads
 // (preview "[[ image 29 KiB png 258x129 ]]") and file-URI entries whose
 // preview includes decoded image dimensions ("[[ file shot.png png 802x1277 ]]").

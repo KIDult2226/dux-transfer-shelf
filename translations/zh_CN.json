@@ -35,9 +35,6 @@
   "Hold an entry this long with mouse or touch to start dragging it out.": {
     "Hold an entry this long with mouse or touch to start dragging it out.": "使用鼠标或触摸长按条目达到此时间后开始拖出。"
   },
-  "Drag to drag out": {
-    "Drag to drag out": "按住并拖动以拖出"
-  },
   "Raw image drag limit": {
     "Raw image drag limit": "原始图片拖拽上限"
   },

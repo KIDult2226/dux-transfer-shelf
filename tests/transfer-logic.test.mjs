@@ -29,6 +29,7 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "normalizeEntry",
     "normalizeEntries",
     "imageEntryInfo",
+    "dragGhostInfo",
     "fitImageSize",
     "formatSize",
     "parsePinnedLimitError",
@@ -53,6 +54,31 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "parseStorePinnedResponse",
     "entriesFromClipboardState"
 ]);
+
+test("drag ghost info reflects image, file and text entries", () => {
+    assert.deepEqual(
+        Logic.dragGhostInfo({
+            id: 1, mimeType: "image/png", isImage: true, kind: "image",
+            preview: "[[ image 1.2 KiB png 320x200 ]]"
+        }),
+        { kind: "image", label: "image-320x200.png" }
+    );
+    assert.deepEqual(
+        Logic.dragGhostInfo({
+            id: 2, mimeType: "text/uri-list", kind: "files",
+            preview: "[[ file 季度报告.pdf ]]"
+        }),
+        { kind: "files", label: "季度报告.pdf" }
+    );
+    assert.deepEqual(
+        Logic.dragGhostInfo({
+            id: 3, mimeType: "text/plain;charset=utf-8", kind: "text",
+            preview: "hello shelf"
+        }),
+        { kind: "text", label: "hello shelf" }
+    );
+    assert.deepEqual(Logic.dragGhostInfo(null), { kind: "text", label: "" });
+});
 
 test("manifest declares composite transferShelf with required permissions", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));

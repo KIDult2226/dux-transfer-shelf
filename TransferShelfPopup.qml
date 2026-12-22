@@ -383,6 +383,13 @@ FocusScope {
         root.dragGhostImage = root.dragGhostKind === "image" ? (imageSource || "") : "";
     }
 
+    function moveEntryDragAnchor(entry, anchor) {
+        if (!anchor || !root.dragInProgress || !entry || root.dragEntryId !== entry.id || !root.dragGhostVisible)
+            return;
+        root.dragGhostAnchorX = anchor.x;
+        root.dragGhostAnchorY = anchor.y;
+    }
+
     function cancelDrag() {
         const id = root.dragEntryId;
         root.pendingDragLaunch = null;

@@ -892,6 +892,13 @@ PanelWindow {
         shelf.dragGhostImage = shelf.dragGhostKind === "image" ? (imageSource || "") : "";
     }
 
+    function moveEntryDragAnchor(entry, anchor) {
+        if (!anchor || !shelf.dragInProgress || !entry || shelf.dragEntryId !== entry.id || !shelf.dragGhostVisible)
+            return;
+        shelf.dragGhostAnchorX = anchor.x;
+        shelf.dragGhostAnchorY = anchor.y;
+    }
+
     function cancelDrag() {
         const id = shelf.dragEntryId;
         shelf.pendingDragLaunch = null;

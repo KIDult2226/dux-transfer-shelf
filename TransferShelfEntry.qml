@@ -17,7 +17,6 @@ Rectangle {
     property bool _dragTriggered: false
     property bool _holding: false
     property real _holdProgress: 0
-    property point _pressScene: Qt.point(0, 0)
     property real _thumbEntryId: -1
     readonly property bool _readyVisual: root._longReady && root.panel && root.panel.dragInProgress === true
 
@@ -96,11 +95,103 @@ Rectangle {
         onHoveredChanged: root._hovered = hover.hovered
     }
 
+    function anchorFor(point) {
+        let anchor = Qt.point(point.scenePosition.x, point.scenePosition.y);
+        if (root.panel && root.panel.isOverlayWindow !== true) {
+            try {
+                anchor = root.mapToItem(root.panel, point.position.x, point.position.y);
+            } catch (error) {}
+        }
+        return anchor;
+    }
+
+    function moveGhostTo(point) {
+        if (!root._longReady || !root.panel || root.panel.dragInProgress !== true)
+            return;
+        if (root.panel.moveEntryDragAnchor)
+            root.panel.moveEntryDragAnchor(root.entry, root.anchorFor(point));
+    }
+
+    function resetPressVisual() {
+        holdPrefetchTimer.stop();
+        holdProgressAnim.stop();
+        root._holding = false;
+        root._holdProgress = 0;
+    }
+
+    // Dux Files' touch arbitration: while unarmed the DragHandler stays passive
+    // with a huge threshold so the ListView Flickable owns normal scrolling.
+    // TapHandler arms the drag on long press; the next 3 logical px (below the
+    // Flickable's ~10 px threshold) lets DragHandler take over and launch the
+    // native drag. This prevents the list from stealing slow small finger steps.
     TapHandler {
         id: tap
 
         acceptedButtons: Qt.LeftButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+        longPressThreshold: root.panel ? Math.max(0.15, Number(root.panel.longPressMs) / 1000) : 0.25
+
+        onPressedChanged: {
+            if (pressed) {
+                root._longReady = false;
+                root._nativeLaunched = false;
+                root._dragTriggered = false;
+                root._holding = true;
+                root._holdProgress = 0;
+                holdProgressAnim.restart();
+                holdPrefetchTimer.restart();
+                return;
+            }
+            const wasLongReady = root._longReady;
+            const wasNative = root._nativeLaunched;
+            root.resetPressVisual();
+            if (entryDragHandler.active) {
+                // The pointer ended during a DragHandler-owned gesture; its
+                // activeChanged handler performs the cleanup below.
+                root._longReady = false;
+                return;
+            }
+            root._longReady = false;
+            root._nativeLaunched = false;
+            if (wasNative || wasLongReady) {
+                if (root.panel && root.panel.abortEntryDrag)
+                    root.panel.abortEntryDrag(root.entry);
+            } else if (root.panel && root.panel.discardPreparedDrag) {
+                root.panel.discardPreparedDrag(root.entry);
+            }
+        }
+
+        onCanceled: {
+            const wasLongReady = root._longReady;
+            root.resetPressVisual();
+            if (!entryDragHandler.active && !root._nativeLaunched) {
+                root._longReady = false;
+                if (wasLongReady) {
+                    if (root.panel && root.panel.abortEntryDrag)
+                        root.panel.abortEntryDrag(root.entry);
+                } else if (root.panel && root.panel.discardPreparedDrag) {
+                    root.panel.discardPreparedDrag(root.entry);
+                }
+            }
+        }
+
+        onPointChanged: {
+            if (pressed && root._longReady)
+                root.moveGhostTo(point);
+        }
+
+        onLongPressed: {
+            root._longReady = true;
+            root._holdProgress = 1;
+            root._dragTriggered = true;
+            holdProgressAnim.stop();
+            holdPrefetchTimer.stop();
+            if (root.panel && root.panel.prefetchEntryDrag)
+                root.panel.prefetchEntryDrag(root.entry);
+            const anchor = root.anchorFor(point);
+            if (root.panel)
+                root.panel.beginEntryDrag(root.entry, anchor, root.thumbSource);
+        }
 
         onTapped: {
             if (root._dragTriggered) {
@@ -111,70 +202,41 @@ Rectangle {
         }
     }
 
-    // Long press (mouse and touch) arms the drag-out gesture. At the threshold
-    // the panel shows the floating ghost immediately; moving the finger then
-    // starts DDragLauncher's native drag, while releasing cancels it.
-    PointHandler {
-        id: hold
+    DragHandler {
+        id: entryDragHandler
 
+        target: null
         acceptedButtons: Qt.LeftButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
+        dragThreshold: root._longReady ? 3 : 32767
+        grabPermissions: root._longReady
+            ? (PointerHandler.CanTakeOverFromAnything | PointerHandler.ApprovesTakeOverByAnything)
+            : PointerHandler.ApprovesTakeOverByAnything
 
         onActiveChanged: {
             if (active) {
-                root._longReady = false;
-                root._nativeLaunched = false;
-                root._dragTriggered = false;
-                root._holding = true;
-                root._holdProgress = 0;
-                root._pressScene = point.scenePosition;
-                holdProgressAnim.restart();
-                holdTimer.restart();
-                holdPrefetchTimer.restart();
-            } else {
-                holdTimer.stop();
-                holdPrefetchTimer.stop();
-                holdProgressAnim.stop();
-                const wasLongReady = root._longReady;
-                root._holding = false;
-                root._holdProgress = 0;
-                if (wasLongReady) {
-                    if (root.panel && root.panel.abortEntryDrag)
-                        root.panel.abortEntryDrag(root.entry);
-                    if (!root.panel || root.panel.dragInProgress !== true)
-                        root._longReady = false;
-                } else if (root.panel && root.panel.discardPreparedDrag) {
-                    root.panel.discardPreparedDrag(root.entry);
-                }
+                if (!root._longReady || root._nativeLaunched)
+                    return;
+                root._nativeLaunched = true;
+                if (root.panel && root.panel.requestEntryDrag)
+                    root.panel.requestEntryDrag(root.entry);
+                return;
             }
+            if (root._nativeLaunched) {
+                if (root.panel && root.panel.abortEntryDrag)
+                    root.panel.abortEntryDrag(root.entry);
+                root._nativeLaunched = false;
+                root._longReady = false;
+            }
+            root.resetPressVisual();
         }
 
-        onPointChanged: {
-            if (!active)
-                return;
-            const dx = point.scenePosition.x - root._pressScene.x;
-            const dy = point.scenePosition.y - root._pressScene.y;
-            if (root._longReady) {
-                // The ghost appears at the long-press threshold; moving the
-                // finger a few pixels starts the native drag. Launching the
-                // native drag only after movement keeps the in-shelf ghost
-                // visible while the finger is still stationary.
-                if (!root._nativeLaunched && Math.hypot(dx, dy) >= 6) {
-                    root._nativeLaunched = true;
-                    if (root.panel && root.panel.requestEntryDrag)
-                        root.panel.requestEntryDrag(root.entry);
-                }
-                return;
-            }
-            if (Math.hypot(dx, dy) > 24) {
-                holdTimer.stop();
-                holdPrefetchTimer.stop();
-                holdProgressAnim.stop();
-                root._holding = false;
-                root._holdProgress = 0;
-                if (root.panel && root.panel.discardPreparedDrag)
-                    root.panel.discardPreparedDrag(root.entry);
-            }
+        onCanceled: {
+            if (root._nativeLaunched && root.panel && root.panel.abortEntryDrag)
+                root.panel.abortEntryDrag(root.entry);
+            root._nativeLaunched = false;
+            root._longReady = false;
+            root.resetPressVisual();
         }
     }
 
@@ -208,32 +270,6 @@ Rectangle {
                 // reached the threshold yet.
                 restart();
             }
-        }
-    }
-
-    Timer {
-        id: holdTimer
-        interval: root.panel ? root.panel.longPressMs : 250
-        repeat: false
-
-        onTriggered: {
-            if (!hold.active || root._longReady)
-                return;
-            if (ListView.view && ListView.view.moving)
-                return;
-            root._longReady = true;
-            root._holdProgress = 1;
-            root._dragTriggered = true;
-            if (root.panel && root.panel.prefetchEntryDrag)
-                root.panel.prefetchEntryDrag(root.entry);
-            let anchor = Qt.point(hold.point.scenePosition.x, hold.point.scenePosition.y);
-            if (root.panel && root.panel.isOverlayWindow !== true) {
-                try {
-                    anchor = root.mapToItem(root.panel, hold.point.position.x, hold.point.position.y);
-                } catch (error) {}
-            }
-            if (root.panel)
-                root.panel.beginEntryDrag(root.entry, anchor, root.thumbSource);
         }
     }
 

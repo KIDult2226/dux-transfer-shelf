@@ -63,6 +63,7 @@ PluginComponent {
         TransferShelfPopup {
             popupOpen: root.shelfPopoutOpen
             pluginId: root.pluginId
+            dragHost: shelfPopout
             onCloseRequested: root.closeShelfPopout()
         }
     }

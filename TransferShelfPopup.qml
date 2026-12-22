@@ -14,6 +14,7 @@ FocusScope {
 
     property bool popupOpen: false
     property string pluginId: "transferShelf"
+    property var dragHost: null
     signal closeRequested
 
     readonly property int maxEntryBytes: Logic.MAX_ENTRY_BYTES
@@ -49,6 +50,8 @@ FocusScope {
     property bool pinnedDropHover: false
     property bool busyImport: false
     property bool dragInProgress: false
+    property int dragEntryId: -1
+    property var pendingDragLaunch: null
     property int activeImageLoads: 0
     property var imageQueue: []
     property var imagePending: ({})
@@ -370,30 +373,79 @@ FocusScope {
 
     // ── Drag-out (same MIME payloads as the sidebar) ───────────────────────
     function cancelDrag() {
+        const id = root.dragEntryId;
+        root.pendingDragLaunch = null;
         root.dragInProgress = false;
+        root.dragEntryId = -1;
         if (dragLauncher)
             dragLauncher.cancel();
         root.dragGhostPreview = "";
         root.dragGhostImage = "";
         root.dragGhostIsImage = false;
+        if (id > 0)
+            dragPrep.discard(id);
+    }
+
+    function prefetchEntryDrag(entry) {
+        dragPrep.prefetch(entry);
+    }
+
+    function discardPreparedDrag(entry) {
+        if (root.dragInProgress || !entry || entry.id <= 0)
+            return;
+        dragPrep.discard(entry.id);
+    }
+
+    function abortEntryDrag(entry) {
+        if (!root.dragInProgress || (entry && root.dragEntryId !== entry.id))
+            return;
+        if (dragLauncher && dragLauncher.dragging)
+            return;
+        root.cancelDrag();
+    }
+
+    function flushPendingDrag() {
+        const job = root.pendingDragLaunch;
+        if (!job || !root.dragInProgress)
+            return;
+        if (job.isImage && job.imageUrl !== "" && !dragGhost.imageReady)
+            return;
+        root.pendingDragLaunch = null;
+        const entryId = root.dragEntryId;
+        const host = root.dragHost || null;
+        dragLauncher.launch(host, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
+            root.dragInProgress = false;
+            root.dragEntryId = -1;
+            root.pendingDragLaunch = null;
+            root.dragGhostPreview = "";
+            root.dragGhostImage = "";
+            root.dragGhostIsImage = false;
+            dragPrep.discard(entryId);
+            root.scheduleRefresh();
+            if (host && typeof host.instantClose === "function") {
+                // Let DDragLauncher finish its own reset before the popout
+                // closes and triggers onPopupOpenChanged -> cancelDrag().
+                Qt.callLater(function () {
+                    host.instantClose();
+                });
+                return true;
+            }
+            return false;
+        });
     }
 
     function launchDrag(entry, mimeData, isImage, imageUrl) {
+        root.pendingDragLaunch = {
+            "entryId": entry.id,
+            "mimeData": mimeData,
+            "isImage": isImage === true,
+            "imageUrl": imageUrl || ""
+        };
         root.dragGhostIsImage = isImage === true;
         root.dragGhostImage = isImage ? (imageUrl || "") : "";
         root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        Qt.callLater(function () {
-            if (!root.dragInProgress)
-                return;
-            dragLauncher.launch(null, dragGhost, mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
-                root.dragInProgress = false;
-                root.dragGhostPreview = "";
-                root.dragGhostImage = "";
-                root.dragGhostIsImage = false;
-                root.scheduleRefresh();
-                return false;
-            });
-        });
+        if (!isImage || !imageUrl || dragGhost.imageReady)
+            Qt.callLater(root.flushPendingDrag);
     }
 
     function beginEntryDrag(entry) {
@@ -403,89 +455,48 @@ FocusScope {
             root.showError("Clipboard backend is unavailable");
             return;
         }
-        const plan = Logic.planDrag(entry, {
-            "maxEntryBytes": root.maxEntryBytes,
-            "rawImageMaxBytes": root.rawImageMaxBytes
-        });
-        if (!plan.ok) {
-            root.showError(plan.error || "Cannot drag this entry");
-            return;
-        }
         root.dragInProgress = true;
+        root.dragEntryId = entry.id;
         root.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
         root.dragGhostImage = "";
         root.dragGhostIsImage = false;
 
-        if (plan.kind === "files") {
-            DMSService.sendRequest("clipboard.exportEntryFile", {
-                "id": entry.id
-            }, function (response) {
-                if (response.error || !response.result) {
-                    root.cancelDrag();
-                    root.showError("Drag failed: " + (response.error || "could not export file"));
-                    return;
-                }
-                const built = Logic.buildFileMimeData(entry, response.result);
+        dragPrep.resolve(entry, function (prepared) {
+            if (!root.dragInProgress || root.dragEntryId !== entry.id)
+                return;
+            if (!prepared || !prepared.ok) {
+                root.cancelDrag();
+                root.showError("Drag failed: " + ((prepared && prepared.error) || "Cannot drag this entry"));
+                return;
+            }
+            const plan = prepared.plan;
+            const exportInfo = prepared.exported;
+            if (plan.kind === "files") {
+                const built = Logic.buildFileMimeData(entry, exportInfo);
                 if (!built.mimeData) {
                     root.cancelDrag();
                     root.showError(built.error || "Drag failed");
                     return;
                 }
                 root.launchDrag(entry, built.mimeData, false, "");
-            });
-            return;
-        }
-
-        if (plan.kind === "image") {
-            DMSService.sendRequest("clipboard.exportEntryFile", {
-                "id": entry.id
-            }, function (response) {
-                if (response.error || !response.result) {
-                    root.cancelDrag();
-                    root.showError("Drag failed: " + (response.error || "could not export image"));
-                    return;
-                }
-                const exportInfo = response.result;
-                const launchWithFull = function (fullEntry) {
-                    const built = Logic.buildImageMimeData(entry, exportInfo, fullEntry, {
-                        "maxEntryBytes": root.maxEntryBytes,
-                        "rawImageMaxBytes": root.rawImageMaxBytes
-                    });
-                    if (!built.mimeData) {
-                        root.cancelDrag();
-                        root.showError(built.error || "Drag failed");
-                        return;
-                    }
-                    if (built.skippedRawReason)
-                        root.showNotice(built.skippedRawReason);
-                    root.launchDrag(entry, built.mimeData, true, exportInfo.fileUrl || "");
-                };
-                if (!plan.needFullEntry) {
-                    launchWithFull(null);
-                    return;
-                }
-                DMSService.sendRequest("clipboard.getEntry", {
-                    "id": entry.id
-                }, function (fullResponse) {
-                    if (fullResponse.error || !fullResponse.result) {
-                        launchWithFull(null);
-                        return;
-                    }
-                    launchWithFull(fullResponse.result);
-                });
-            });
-            return;
-        }
-
-        DMSService.sendRequest("clipboard.getEntry", {
-            "id": entry.id
-        }, function (response) {
-            if (response.error || !response.result) {
-                root.cancelDrag();
-                root.showError("Drag failed: " + (response.error || "entry unavailable"));
                 return;
             }
-            const built = Logic.buildTextMimeData(entry, response.result);
+            if (plan.kind === "image") {
+                const built = Logic.buildImageMimeData(entry, exportInfo, prepared.full, {
+                    "maxEntryBytes": root.maxEntryBytes,
+                    "rawImageMaxBytes": root.rawImageMaxBytes
+                });
+                if (!built.mimeData) {
+                    root.cancelDrag();
+                    root.showError(built.error || "Drag failed");
+                    return;
+                }
+                if (built.skippedRawReason)
+                    root.showNotice(built.skippedRawReason);
+                root.launchDrag(entry, built.mimeData, true, (exportInfo && exportInfo.fileUrl) || "");
+                return;
+            }
+            const built = Logic.buildTextMimeData(entry, prepared.full);
             if (!built.mimeData) {
                 root.cancelDrag();
                 root.showError(built.error || "Drag failed");
@@ -975,6 +986,7 @@ FocusScope {
             anchors.fill: parent
             clip: true
             spacing: 2
+            interactive: !root.dragInProgress
             model: root.currentEntries
             boundsBehavior: Flickable.StopAtBounds
 
@@ -1091,29 +1103,45 @@ FocusScope {
         property string previewText: root.dragGhostPreview
         property bool isImage: root.dragGhostIsImage
         property string imageSource: root.dragGhostImage
+        readonly property bool imageReady: !dragGhost.isImage || dragGhost.imageSource === ""
+            || ghostImage.status === Image.Ready || ghostImage.status === Image.Error
 
         x: -9999
         y: -9999
         visible: true
-        width: isImage ? 80 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
-        height: isImage ? 80 : 40
+        width: isImage ? 112 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
+        height: isImage ? 84 : 40
         radius: Theme.cornerRadiusL
         color: Theme.chipSurface
-        border.width: Theme.outlineWidth
+        border.width: isImage ? 2 : Theme.outlineWidth
         border.color: Theme.primary
         clip: true
 
         Image {
+            id: ghostImage
             anchors.fill: parent
-            anchors.margins: Theme.spacingXS
-            visible: dragGhost.isImage && dragGhost.imageSource !== ""
+            anchors.margins: dragGhost.isImage ? 4 : Theme.spacingXS
+            visible: dragGhost.isImage && dragGhost.imageSource !== "" && status === Image.Ready
             source: dragGhost.imageSource
-            sourceSize.width: dragGhost.width
-            sourceSize.height: dragGhost.height
+            sourceSize.width: Math.max(1, Math.round(dragGhost.width * 2))
+            sourceSize.height: Math.max(1, Math.round(dragGhost.height * 2))
             cache: false
             fillMode: Image.PreserveAspectFit
             asynchronous: false
             smooth: true
+
+            onStatusChanged: {
+                if ((status === Image.Ready || status === Image.Error) && root.pendingDragLaunch)
+                    root.flushPendingDrag();
+            }
+        }
+
+        DIcon {
+            anchors.centerIn: parent
+            visible: dragGhost.isImage && !ghostImage.visible
+            name: "image"
+            size: 30
+            color: Theme.primary
         }
 
         StyledText {
@@ -1127,6 +1155,13 @@ FocusScope {
             elide: Text.ElideRight
             maximumLineCount: 1
         }
+    }
+
+    TransferShelfDragPrep {
+        id: dragPrep
+        clipboardAvailable: root.clipboardAvailable
+        maxEntryBytes: root.maxEntryBytes
+        rawImageMaxBytes: root.rawImageMaxBytes
     }
 
     DDragLauncher {

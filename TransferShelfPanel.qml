@@ -206,6 +206,8 @@ PanelWindow {
     property bool pinnedDropHover: false
     property bool busyImport: false
     property bool dragInProgress: false
+    property int dragEntryId: -1
+    property var pendingDragLaunch: null
 
     property int activeImageLoads: 0
     property var imageQueue: []
@@ -879,30 +881,74 @@ PanelWindow {
 
     // ── Drag-out ────────────────────────────────────────────────────────────
     function cancelDrag() {
+        const id = shelf.dragEntryId;
+        shelf.pendingDragLaunch = null;
         shelf.dragInProgress = false;
+        shelf.dragEntryId = -1;
         if (dragLauncher)
             dragLauncher.cancel();
         shelf.dragGhostPreview = "";
         shelf.dragGhostImage = "";
         shelf.dragGhostIsImage = false;
+        if (id > 0)
+            dragPrep.discard(id);
+    }
+
+    function prefetchEntryDrag(entry) {
+        dragPrep.prefetch(entry);
+    }
+
+    function discardPreparedDrag(entry) {
+        if (shelf.dragInProgress || !entry || entry.id <= 0)
+            return;
+        dragPrep.discard(entry.id);
+    }
+
+    function abortEntryDrag(entry) {
+        if (!shelf.dragInProgress || (entry && shelf.dragEntryId !== entry.id))
+            return;
+        // once the compositor owns the native drag, releasing the pointer is
+        // the normal way to finish it; only abort a drag that is still being
+        // prepared/grabbed.
+        if (dragLauncher && dragLauncher.dragging)
+            return;
+        shelf.cancelDrag();
+    }
+
+    function flushPendingDrag() {
+        const job = shelf.pendingDragLaunch;
+        if (!job || !shelf.dragInProgress)
+            return;
+        if (job.isImage && job.imageUrl !== "" && !dragGhost.imageReady)
+            return;
+        shelf.pendingDragLaunch = null;
+        shelf.releaseSearchFocus();
+        const entryId = shelf.dragEntryId;
+        dragLauncher.launch(null, dragGhost, job.mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
+            shelf.dragInProgress = false;
+            shelf.dragEntryId = -1;
+            shelf.pendingDragLaunch = null;
+            shelf.dragGhostPreview = "";
+            shelf.dragGhostImage = "";
+            shelf.dragGhostIsImage = false;
+            dragPrep.discard(entryId);
+            shelf.scheduleRefresh();
+            return false;
+        });
     }
 
     function launchDrag(entry, mimeData, isImage, imageUrl) {
+        shelf.pendingDragLaunch = {
+            "entryId": entry.id,
+            "mimeData": mimeData,
+            "isImage": isImage === true,
+            "imageUrl": imageUrl || ""
+        };
         shelf.dragGhostIsImage = isImage === true;
         shelf.dragGhostImage = isImage ? (imageUrl || "") : "";
         shelf.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
-        Qt.callLater(function () {
-            if (!shelf.dragInProgress)
-                return;
-            dragLauncher.launch(null, dragGhost, mimeData, Qt.point(dragGhost.width / 2, dragGhost.height / 2), function (action) {
-                shelf.dragInProgress = false;
-                shelf.dragGhostPreview = "";
-                shelf.dragGhostImage = "";
-                shelf.dragGhostIsImage = false;
-                shelf.scheduleRefresh();
-                return false;
-            });
-        });
+        if (!isImage || !imageUrl || dragGhost.imageReady)
+            Qt.callLater(shelf.flushPendingDrag);
     }
 
     function beginEntryDrag(entry) {
@@ -912,91 +958,49 @@ PanelWindow {
             shelf.showError("Clipboard backend is unavailable");
             return;
         }
-        shelf.releaseSearchFocus();
-        const plan = Logic.planDrag(entry, {
-            "maxEntryBytes": shelf.maxEntryBytes,
-            "rawImageMaxBytes": shelf.rawImageMaxBytes
-        });
-        if (!plan.ok) {
-            shelf.showError(plan.error || "Cannot drag this entry");
-            return;
-        }
         shelf.dragInProgress = true;
+        shelf.dragEntryId = entry.id;
         shelf.dragGhostPreview = entry.preview || entry.mimeType || "Clipboard entry";
         shelf.dragGhostImage = "";
         shelf.dragGhostIsImage = false;
+        shelf.releaseSearchFocus();
 
-        if (plan.kind === "files") {
-            DMSService.sendRequest("clipboard.exportEntryFile", {
-                "id": entry.id
-            }, function (response) {
-                if (response.error || !response.result) {
-                    shelf.cancelDrag();
-                    shelf.showError("Drag failed: " + (response.error || "could not export file"));
-                    return;
-                }
-                const built = Logic.buildFileMimeData(entry, response.result);
+        dragPrep.resolve(entry, function (prepared) {
+            if (!shelf.dragInProgress || shelf.dragEntryId !== entry.id)
+                return;
+            if (!prepared || !prepared.ok) {
+                shelf.cancelDrag();
+                shelf.showError("Drag failed: " + ((prepared && prepared.error) || "Cannot drag this entry"));
+                return;
+            }
+            const plan = prepared.plan;
+            const exportInfo = prepared.exported;
+            if (plan.kind === "files") {
+                const built = Logic.buildFileMimeData(entry, exportInfo);
                 if (!built.mimeData) {
                     shelf.cancelDrag();
                     shelf.showError(built.error || "Drag failed");
                     return;
                 }
                 shelf.launchDrag(entry, built.mimeData, false, "");
-            });
-            return;
-        }
-
-        if (plan.kind === "image") {
-            DMSService.sendRequest("clipboard.exportEntryFile", {
-                "id": entry.id
-            }, function (response) {
-                if (response.error || !response.result) {
-                    shelf.cancelDrag();
-                    shelf.showError("Drag failed: " + (response.error || "could not export image"));
-                    return;
-                }
-                const exportInfo = response.result;
-                const launchWithFull = function (fullEntry) {
-                    const built = Logic.buildImageMimeData(entry, exportInfo, fullEntry, {
-                        "maxEntryBytes": shelf.maxEntryBytes,
-                        "rawImageMaxBytes": shelf.rawImageMaxBytes
-                    });
-                    if (!built.mimeData) {
-                        shelf.cancelDrag();
-                        shelf.showError(built.error || "Drag failed");
-                        return;
-                    }
-                    if (built.skippedRawReason)
-                        shelf.showNotice(built.skippedRawReason);
-                    shelf.launchDrag(entry, built.mimeData, true, exportInfo.fileUrl || "");
-                };
-                if (!plan.needFullEntry) {
-                    launchWithFull(null);
-                    return;
-                }
-                DMSService.sendRequest("clipboard.getEntry", {
-                    "id": entry.id
-                }, function (fullResponse) {
-                    if (fullResponse.error || !fullResponse.result) {
-                        launchWithFull(null);
-                        return;
-                    }
-                    launchWithFull(fullResponse.result);
-                });
-            });
-            return;
-        }
-
-        // Text / HTML: fetch the full entry only on demand.
-        DMSService.sendRequest("clipboard.getEntry", {
-            "id": entry.id
-        }, function (response) {
-            if (response.error || !response.result) {
-                shelf.cancelDrag();
-                shelf.showError("Drag failed: " + (response.error || "entry unavailable"));
                 return;
             }
-            const built = Logic.buildTextMimeData(entry, response.result);
+            if (plan.kind === "image") {
+                const built = Logic.buildImageMimeData(entry, exportInfo, prepared.full, {
+                    "maxEntryBytes": shelf.maxEntryBytes,
+                    "rawImageMaxBytes": shelf.rawImageMaxBytes
+                });
+                if (!built.mimeData) {
+                    shelf.cancelDrag();
+                    shelf.showError(built.error || "Drag failed");
+                    return;
+                }
+                if (built.skippedRawReason)
+                    shelf.showNotice(built.skippedRawReason);
+                shelf.launchDrag(entry, built.mimeData, true, (exportInfo && exportInfo.fileUrl) || "");
+                return;
+            }
+            const built = Logic.buildTextMimeData(entry, prepared.full);
             if (!built.mimeData) {
                 shelf.cancelDrag();
                 shelf.showError(built.error || "Drag failed");
@@ -1405,35 +1409,14 @@ PanelWindow {
         DIcon {
             id: handleIcon
             anchors.centerIn: parent
-            name: shelf.handleDropHover ? "download" : (shelf.handleOnLeft ? "chevron_right" : "chevron_left")
+            visible: shelf.handleDropHover
+            name: "download"
             size: Math.min(24, Math.max(16, shelf.handleWidth - 10))
             color: shelf.handleForeground
             scale: shelf.handleDropHover ? 1.12 : 1
             Behavior on scale {
                 enabled: !Theme.reduceMotion
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-            }
-            transform: Translate { id: handleIconShift; x: 0 }
-        }
-
-        // A gentle nudge toward the screen interior while hovered or pulled.
-        SequentialAnimation {
-            running: (handleHover.hovered || shelf.handleDragging) && !shelf.handleDropHover && !Theme.reduceMotion
-            loops: Animation.Infinite
-            NumberAnimation {
-                target: handleIconShift
-                property: "x"
-                from: 0
-                to: shelf.handleOnLeft ? 3 : -3
-                duration: 520
-                easing.type: Easing.InOutSine
-            }
-            NumberAnimation {
-                target: handleIconShift
-                property: "x"
-                to: 0
-                duration: 520
-                easing.type: Easing.InOutSine
             }
         }
 
@@ -1956,6 +1939,7 @@ PanelWindow {
                 anchors.fill: parent
                 clip: true
                 spacing: 2
+                interactive: !shelf.dragInProgress
                 model: shelf.currentEntries
                 boundsBehavior: Flickable.StopAtBounds
 
@@ -2188,30 +2172,46 @@ PanelWindow {
         property string previewText: shelf.dragGhostPreview
         property bool isImage: shelf.dragGhostIsImage
         property string imageSource: shelf.dragGhostImage
+        readonly property bool imageReady: !dragGhost.isImage || dragGhost.imageSource === ""
+            || ghostImage.status === Image.Ready || ghostImage.status === Image.Error
 
         x: -9999
         y: -9999
         visible: true
         opacity: 1
-        width: isImage ? 80 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
-        height: isImage ? 80 : 40
+        width: isImage ? 112 : Math.min(220, ghostText.implicitWidth + Theme.spacingM * 2)
+        height: isImage ? 84 : 40
         radius: Theme.cornerRadiusL
         color: Theme.chipSurface
-        border.width: Theme.outlineWidth
+        border.width: isImage ? 2 : Theme.outlineWidth
         border.color: Theme.primary
         clip: true
 
         Image {
+            id: ghostImage
             anchors.fill: parent
-            anchors.margins: Theme.spacingXS
-            visible: dragGhost.isImage && dragGhost.imageSource !== ""
+            anchors.margins: dragGhost.isImage ? 4 : Theme.spacingXS
+            visible: dragGhost.isImage && dragGhost.imageSource !== "" && status === Image.Ready
             source: dragGhost.imageSource
-            sourceSize.width: dragGhost.width
-            sourceSize.height: dragGhost.height
+            sourceSize.width: Math.max(1, Math.round(dragGhost.width * 2))
+            sourceSize.height: Math.max(1, Math.round(dragGhost.height * 2))
             cache: false
-            fillMode: Image.PreserveAspectCrop
+            fillMode: Image.PreserveAspectFit
             asynchronous: false
             smooth: true
+
+            onStatusChanged: {
+                if ((status === Image.Ready || status === Image.Error) && shelf.pendingDragLaunch)
+                    shelf.flushPendingDrag();
+            }
+        }
+
+        DIcon {
+            anchors.centerIn: parent
+            visible: dragGhost.isImage && !ghostImage.visible
+            name: "image"
+            size: 30
+            color: Theme.primary
         }
 
         StyledText {
@@ -2225,6 +2225,13 @@ PanelWindow {
             elide: Text.ElideRight
             maximumLineCount: 1
         }
+    }
+
+    TransferShelfDragPrep {
+        id: dragPrep
+        clipboardAvailable: shelf.clipboardAvailable
+        maxEntryBytes: shelf.maxEntryBytes
+        rawImageMaxBytes: shelf.rawImageMaxBytes
     }
 
     DDragLauncher {

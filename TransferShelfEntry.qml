@@ -128,11 +128,22 @@ Rectangle {
                 root._pressScene = point.scenePosition;
                 holdProgressAnim.restart();
                 holdTimer.restart();
+                holdPrefetchTimer.restart();
             } else {
                 holdTimer.stop();
+                holdPrefetchTimer.stop();
                 holdProgressAnim.stop();
+                const wasLongReady = root._longReady;
                 root._holding = false;
                 root._holdProgress = 0;
+                if (wasLongReady) {
+                    if (root.panel && root.panel.abortEntryDrag)
+                        root.panel.abortEntryDrag(root.entry);
+                    if (!root.panel || root.panel.dragInProgress !== true)
+                        root._longReady = false;
+                } else if (root.panel && root.panel.discardPreparedDrag) {
+                    root.panel.discardPreparedDrag(root.entry);
+                }
             }
         }
 
@@ -143,9 +154,12 @@ Rectangle {
             const dy = point.scenePosition.y - root._pressScene.y;
             if (Math.hypot(dx, dy) > 24) {
                 holdTimer.stop();
+                holdPrefetchTimer.stop();
                 holdProgressAnim.stop();
                 root._holding = false;
                 root._holdProgress = 0;
+                if (root.panel && root.panel.discardPreparedDrag)
+                    root.panel.discardPreparedDrag(root.entry);
             }
         }
     }
@@ -161,6 +175,28 @@ Rectangle {
         easing.type: Easing.OutCubic
     }
 
+    // Start exporting/decoding the drag payload while the finger is still
+    // building up to the long-press threshold. Image exports and base64 reads
+    // take longer than text; without this head start the drag can only launch
+    // after the finger has already moved or lifted.
+    Timer {
+        id: holdPrefetchTimer
+        interval: root.panel ? Math.max(30, Math.min(90, Math.round(root.panel.longPressMs * 0.3))) : 75
+        repeat: false
+
+        onTriggered: {
+            if (root._holding && !root._longReady && root.panel && root.panel.prefetchEntryDrag) {
+                root.panel.prefetchEntryDrag(root.entry);
+                return;
+            }
+            if (root._holding && !root._longReady) {
+                // Keep the fallback timer running when the gesture hasn't
+                // reached the threshold yet.
+                restart();
+            }
+        }
+    }
+
     Timer {
         id: holdTimer
         interval: root.panel ? root.panel.longPressMs : 250
@@ -174,6 +210,8 @@ Rectangle {
             root._longReady = true;
             root._holdProgress = 1;
             root._dragTriggered = true;
+            if (root.panel && root.panel.prefetchEntryDrag)
+                root.panel.prefetchEntryDrag(root.entry);
             root.panel.beginEntryDrag(root.entry);
         }
     }
@@ -193,6 +231,52 @@ Rectangle {
         Behavior on opacity {
             enabled: !Theme.reduceMotion
             NumberAnimation { duration: 120 }
+        }
+    }
+
+    // A clear, immediate "ready to drag" hint for image cards. Text drags
+    // already expose the native text-pill ghost right away; image cards used
+    // to wait for an async export/read without any obvious cue.
+    Rectangle {
+        id: dragReadyHint
+        visible: root.imageCard && root._longReady && root.panel && root.panel.dragInProgress === true
+        z: 10
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: Theme.spacingS + 4
+        width: dragReadyRow.implicitWidth + Theme.spacingM * 2
+        height: 28
+        radius: Theme.fullRadius(width, height)
+        color: Theme.withAlpha(Theme.floatingWindowSurface, 0.94)
+        border.width: 1
+        border.color: Theme.primary
+        enabled: false
+        opacity: visible ? 1 : 0
+
+        Behavior on opacity {
+            enabled: !Theme.reduceMotion
+            NumberAnimation { duration: 110 }
+        }
+
+        Row {
+            id: dragReadyRow
+            anchors.centerIn: parent
+            spacing: Theme.spacingXS
+
+            DIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "drag_indicator"
+                size: 16
+                color: Theme.primary
+            }
+
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.trFor("transferShelf", "Drag to drag out")
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Theme.fontWeightMedium
+                color: Theme.surfaceText
+            }
         }
     }
 

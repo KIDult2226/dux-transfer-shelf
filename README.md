@@ -1,3 +1,17 @@
+> [!IMPORTANT]
+> **Y900 / 8E (SM8750) project features** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
+>
+> **通用 / Universal**
+> - Floating, movable Dux clipboard sidebar built on DMS's existing clipboard: text, HTML, files and images; pin/delete/search, copy/paste, real MIME drag-out and drop-in, aspect-fitted image cards, edge handle/peek, bar/dock popout, Dux theme tokens, settings and IPC; no new clipboard daemon, database or history format.
+> - Touch drag arbitration with Dux Files ghost preview; works on any layer-shell compositor (no niri-specific trusted-input capability required).
+>
+> **Y900 / 8E (SM8750) 专用 / specific**
+> - Integrated with the Y900 niri + Dux Shell 3x touch workflow; right-edge transfer-shelf peek/drop is used by Y900 Dux Files.
+>
+> **Branch**: `main` (`dc5c344`) · **Distribution**: copy/symlink into `~/.config/dms/plugins/transferShelf` and enable in Settings → Plugins; no standalone package release.
+
+---
+
 # Transfer Shelf (`transferShelf`)
 
 A light Dux composite plugin: a floating, movable clipboard sidebar backed by the **built-in DMS clipboard**. It lists text, HTML, files (`text/uri-list`) and images; pins/deletes/searches history; copies and optionally sends the paste keystroke; drags entries out with real MIME payloads; and accepts dropped text, HTML, files/URIs and images (normal or pinned drop zone).

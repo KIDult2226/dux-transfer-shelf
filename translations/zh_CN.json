@@ -197,6 +197,12 @@
   "Logical pixels. Height of the swipe handle along the screen edge.": {
     "Logical pixels. Height of the swipe handle along the screen edge.": "逻辑像素；呼出柄沿屏幕边缘方向的高度。"
   },
+  "Follow theme color": {
+    "Follow theme color": "跟随主题色"
+  },
+  "Use the live Dux/matugen primary color for the edge handle. Turn off to choose a fixed color.": {
+    "Use the live Dux/matugen primary color for the edge handle. Turn off to choose a fixed color.": "呼出柄使用当前 Dux/matugen 主色并随主题实时更新；关闭后可选择固定颜色。"
+  },
   "Edge handle color": {
     "Edge handle color": "呼出柄颜色"
   },

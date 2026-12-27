@@ -121,6 +121,8 @@ Stored in plugin settings (`PluginService` / `settings.json`):
 - **Drag long-press threshold** (default 250 ms, 150–700)
 - **Raw image drag limit** (default 16 MiB, 1–50 MiB)
 - **Image max height** (default 180 px, 60–400 px) — caps image card preview height while preserving the true aspect ratio; filename and metadata sit below the image
+- **Edge handle color** (default: follow live theme/matugen `Theme.primary`; turn off **Follow theme color** to use a fixed color)
+- **Edge handle opacity** (default 85%)
 
 ## Data layer / API used
 

@@ -12,6 +12,7 @@ PluginSettings {
     property var pageHost: null
     property string previewToken: ""
     readonly property bool pageIsActive: pageHost ? pageHost["pageActive"] === true : false
+    readonly property color edgeHandleEffectiveColor: edgeHandleFollowThemeToggle.value ? Theme.primary : edgeColorSetting.value
 
     function syncPreview(active) {
         if (previewToken === "")
@@ -182,9 +183,9 @@ PluginSettings {
                 y: Math.max(2, Math.min(previewScreen.height - height - 2,
                     2 + Math.max(0, previewScreen.height - height - 4) * edgeVerticalSlider.value / 100))
                 radius: Math.min(width, height) / 2
-                color: Theme.withAlpha(edgeColorSetting.value, edgeOpacitySlider.value / 100)
+                color: Theme.withAlpha(root.edgeHandleEffectiveColor, edgeOpacitySlider.value / 100)
                 border.width: 1
-                border.color: Theme.withAlpha(edgeColorSetting.value, Math.min(1, edgeOpacitySlider.value / 100 + 0.2))
+                border.color: Theme.withAlpha(root.edgeHandleEffectiveColor, Math.min(1, edgeOpacitySlider.value / 100 + 0.2))
                 opacity: edgeHandleEnabledToggle.value ? 1 : 0.22
                 scale: edgeHandleEnabledToggle.value ? 1 : 0.88
 
@@ -216,7 +217,7 @@ PluginSettings {
                     radius: width / 2
                     color: "transparent"
                     border.width: 1
-                    border.color: Theme.withAlpha(edgeColorSetting.value.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff", 0.35)
+                    border.color: Theme.withAlpha(root.edgeHandleEffectiveColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff", 0.35)
                     visible: parent.width >= 8
                 }
             }
@@ -317,12 +318,22 @@ PluginSettings {
         unit: " px"
     }
 
+    ToggleSetting {
+        id: edgeHandleFollowThemeToggle
+        settingKey: "edgeHandleFollowTheme"
+        label: I18n.trFor("transferShelf", "Follow theme color")
+        description: I18n.trFor("transferShelf", "Use the live Dux/matugen primary color for the edge handle. Turn off to choose a fixed color.")
+        defaultValue: true
+    }
+
     ColorSetting {
         id: edgeColorSetting
         settingKey: "edgeHandleColor"
         label: I18n.trFor("transferShelf", "Edge handle color")
         description: I18n.trFor("transferShelf", "Fill color of the closed/collapsed edge handle.")
         defaultValue: Theme.primary
+        enabled: !edgeHandleFollowThemeToggle.value
+        opacity: enabled ? 1 : 0.5
     }
 
     SliderSetting {

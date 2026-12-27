@@ -41,6 +41,8 @@ PanelWindow {
     property int settingEdgeHandleOffset: 0
     property string settingEdgeHandleSide: "auto"
     property int settingEdgeHandleVertical: 50
+    property bool settingEdgeHandleFollowTheme: true
+    property bool settingEdgeHandleColorCustom: false
     property color settingEdgeHandleColor: Theme.primary
     property real settingEdgeHandleOpacity: 0.85
     property bool copyOnly: false
@@ -99,8 +101,10 @@ PanelWindow {
     readonly property real handleWidth: Math.max(12, Math.min(64, shelf.settingEdgeHandleWidth))
     readonly property real handleHeight: Math.max(48, Math.min(320, shelf.settingEdgeHandleHeight))
     readonly property real handleOpacityValue: Math.max(0.15, Math.min(1, shelf.settingEdgeHandleOpacity))
-    readonly property color handleColor: shelf.settingEdgeHandleColor
-    readonly property color handleForeground: shelf.settingEdgeHandleColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff"
+    readonly property color handleColor: (shelf.settingEdgeHandleFollowTheme || !shelf.settingEdgeHandleColorCustom)
+        ? Theme.primary
+        : shelf.settingEdgeHandleColor
+    readonly property color handleForeground: shelf.handleColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff"
     readonly property real cardReveal: Math.max(shelf.panelReveal, shelf.handleSwipeProgress)
     readonly property real visualReveal: Math.max(shelf.cardReveal, shelf.peekReveal)
     readonly property real handleSwipeThreshold: Logic.edgeHandleSwipeThreshold(shelf.cardW)
@@ -287,8 +291,11 @@ PanelWindow {
         shelf.settingEdgeHandleVertical = Math.round(Math.max(0, Math.min(100, Number.isFinite(handleVertical) ? handleVertical : 50)));
         const edgeOpacity = Number(load("edgeHandleOpacity", 85));
         shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
+        shelf.settingEdgeHandleFollowTheme = load("edgeHandleFollowTheme", true) === true;
         const edgeColor = load("edgeHandleColor", "");
-        shelf.settingEdgeHandleColor = (typeof edgeColor === "string" && edgeColor.length > 0) ? edgeColor : Theme.primary;
+        const hasEdgeColor = typeof edgeColor === "string" && edgeColor.length > 0;
+        shelf.settingEdgeHandleColorCustom = hasEdgeColor;
+        shelf.settingEdgeHandleColor = hasEdgeColor ? edgeColor : Theme.primary;
         const lp = Number(load("longPressMs", Logic.DEFAULT_LONG_PRESS_MS));
         shelf.longPressMs = Math.max(150, Math.min(1200, Number.isFinite(lp) ? lp : Logic.DEFAULT_LONG_PRESS_MS));
         shelf.copyOnly = load("copyOnly", false) === true;

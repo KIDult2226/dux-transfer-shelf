@@ -1150,9 +1150,15 @@ PanelWindow {
                     urls.push(String(drop.urls[i]));
                 uriList = urls.filter(url => url.length > 0).join("\r\n") + "\r\n";
             }
+        } catch (error) {
+            console.warn("[transferShelf] drop urls error=" + String(error));
+            uriList = "";
+        }
+        try {
             if (!uriList && keys.indexOf("text/uri-list") !== -1)
                 uriList = drop.getDataAsString("text/uri-list") || "";
         } catch (error) {
+            console.warn("[transferShelf] drop uri-list getData error=" + String(error));
             uriList = "";
         }
 
@@ -1186,10 +1192,26 @@ PanelWindow {
             const mimeFor = Logic.imageMimeFromDragKey(key);
             if (!mimeFor)
                 continue;
+            let buffer = null;
             try {
-                const buffer = drop.getDataAsArrayBuffer(key);
+                buffer = drop.getDataAsArrayBuffer(key);
+            } catch (error) {
+                console.warn("[transferShelf] drop getDataAsArrayBuffer failed key=" + key + " error=" + String(error));
+                continue;
+            }
+            var tag = "";
+            var ctor = "";
+            var rawLen = -1;
+            try {
+                tag = Object.prototype.toString.call(buffer);
+                ctor = buffer && buffer.constructor ? String(buffer.constructor.name) : "";
+                rawLen = buffer && buffer.byteLength !== undefined ? Number(buffer.byteLength) : -1;
+            } catch (error) {
+                console.warn("[transferShelf] drop buffer inspect failed error=" + String(error));
+            }
+            try {
                 const length = buffer ? Logic.byteLengthOf(buffer) : 0;
-                console.warn("[transferShelf] drop image candidate key=" + key + " mime=" + mimeFor + " len=" + length);
+                console.warn("[transferShelf] drop image candidate key=" + key + " mime=" + mimeFor + " tag=" + tag + " ctor=" + ctor + " rawLen=" + rawLen + " len=" + length);
                 if (length > 0) {
                     imageKey = key;
                     imageMime = mimeFor;
@@ -1197,7 +1219,7 @@ PanelWindow {
                     break;
                 }
             } catch (error) {
-                console.warn("[transferShelf] drop image read failed key=" + key + " error=" + String(error));
+                console.warn("[transferShelf] drop image byteLength failed key=" + key + " tag=" + tag + " ctor=" + ctor + " rawLen=" + rawLen + " error=" + String(error));
             }
         }
 

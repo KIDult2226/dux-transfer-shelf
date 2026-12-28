@@ -424,6 +424,22 @@ test("planDrop prioritizes uri-list, image, text, html and enforces limits", () 
     assert.equal(html.kind, "html");
     assert.equal(html.mimeType, "text/html");
 
+    const remoteImage = Logic.planDrop({
+        uriList: "https://example.com/page.png\r\n",
+        imageMime: "image/png",
+        imageBytesLength: 2048,
+        text: "https://example.com/page.png"
+    });
+    assert.equal(remoteImage.kind, "image");
+    assert.equal(remoteImage.mimeType, "image/png");
+
+    const remoteUriList = Logic.planDrop({
+        uriList: "https://example.com/page\r\n"
+    });
+    assert.equal(remoteUriList.kind, "files");
+    assert.deepEqual(remoteUriList.paths, []);
+    assert.equal(remoteUriList.mimeType, "text/uri-list");
+
     const hugeImage = Logic.planDrop({ imageMime: "image/png", imageBytesLength: Logic.MAX_ENTRY_BYTES + 1 });
     assert.equal(hugeImage.ok, false);
     assert.match(hugeImage.error, /50\.0 MiB/);

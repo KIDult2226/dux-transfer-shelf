@@ -900,7 +900,15 @@ function planDrop(input, opts) {
     var pinned = input.pinned === true;
 
     var uris = parseUriList(input.uriList || "");
-    if (uris.length > 0) {
+    var imageMime = input.imageMime && /^image\//i.test(String(input.imageMime)) ? String(input.imageMime) : "";
+    var imageLen = Number(input.imageBytesLength) || 0;
+    // Browser image drags often put a remote http(s) URL in text/uri-list
+    // alongside raw image bytes. Treat a remote-only URI list as a fallback:
+    // store the actual image when bytes are available, while local file URIs
+    // keep their filename/file-list semantics.
+    var remoteUriListOnly = uris.length > 0 && pathsFromUriList(uris.join("\r\n")).length === 0;
+    var preferImageOverRemoteUriList = remoteUriListOnly && imageMime.length > 0 && imageLen > 0;
+    if (uris.length > 0 && !preferImageOverRemoteUriList) {
         var uriList = uris.join("\r\n") + "\r\n";
         var uriBytes = utf8Encode(uriList);
         if (uriBytes.length > maxBytes)
@@ -915,8 +923,7 @@ function planDrop(input, opts) {
         };
     }
 
-    if (input.imageMime && /^image\//i.test(String(input.imageMime))) {
-        var imageLen = Number(input.imageBytesLength) || 0;
+    if (imageMime.length > 0) {
         if (imageLen <= 0)
             return { ok: false, error: "Dropped image is empty" };
         if (imageLen > maxBytes)
@@ -924,7 +931,7 @@ function planDrop(input, opts) {
         return {
             ok: true,
             kind: "image",
-            mimeType: String(input.imageMime),
+            mimeType: imageMime,
             byteLength: imageLen,
             pinned: pinned
         };

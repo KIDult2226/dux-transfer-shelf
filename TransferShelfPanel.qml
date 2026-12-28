@@ -163,11 +163,10 @@ PanelWindow {
     onExternalDragActiveChanged: {
         if (!shelf.externalDragActive) {
             peekCollapseTimer.stop();
-            if (shelf.peekExpandedByDrag) {
-                shelf.peekExpandedByDrag = false;
-                if (shelf.panelOpen && shelf.daemon)
-                    shelf.daemon.closeShelf();
-            }
+            if (shelf.peekExpandedByDrag)
+                externalDragEndTimer.restart();
+        } else {
+            externalDragEndTimer.stop();
         }
     }
     onSettingMarginChanged: shelf.updatePositionForGeometry()
@@ -456,6 +455,25 @@ PanelWindow {
         }
     }
 
+    // dragEnd can arrive from an external drag source (or the compositor hook)
+    // right at pointer release, before the Wayland drop event and its data
+    // transfer finish. Keep a drag-expanded shelf alive briefly so the drop
+    // handler can store the payload and clear peekExpandedByDrag itself.
+    Timer {
+        id: externalDragEndTimer
+        interval: Theme.reduceMotion ? 200 : 600
+        repeat: false
+        onTriggered: {
+            if (shelf.externalDragActive)
+                return;
+            if (shelf.peekExpandedByDrag) {
+                shelf.peekExpandedByDrag = false;
+                if (shelf.panelOpen && shelf.daemon)
+                    shelf.daemon.closeShelf();
+            }
+        }
+    }
+
     function alignShelfToPinnedHandleSide() {
         if (!shelf.posReady || !shelf.hasUsableScreen() || shelf.previewMode)
             return;
@@ -575,6 +593,7 @@ PanelWindow {
         if (!shelf.externalDragActive || shelf.previewMode)
             return;
         if (!shelf.panelExpanded) {
+            externalDragEndTimer.stop();
             shelf.peekExpandedByDrag = true;
             if (shelf.daemon)
                 shelf.daemon.openShelfOn(shelf.screenName);

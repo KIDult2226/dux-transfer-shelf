@@ -643,18 +643,21 @@ FocusScope {
         }
 
         let imageMime = "";
-        for (let i = 0; i < keys.length; i++) {
-            if (/^image\//i.test(String(keys[i]))) {
-                imageMime = String(keys[i]);
-                break;
-            }
-        }
         let imageBuffer = null;
-        if (imageMime.length > 0) {
+        for (let i = 0; i < keys.length; i++) {
+            const key = String(keys[i]);
+            const mimeFor = Logic.imageMimeFromDragKey(key);
+            if (!mimeFor)
+                continue;
             try {
-                imageBuffer = drop.getDataAsArrayBuffer(imageMime);
+                const buffer = drop.getDataAsArrayBuffer(key);
+                if (buffer && Logic.byteLengthOf(buffer) > 0) {
+                    imageMime = mimeFor;
+                    imageBuffer = buffer;
+                    break;
+                }
             } catch (error) {
-                imageBuffer = null;
+                console.warn("[transferShelf] popup drop image read failed key=" + key + " error=" + String(error));
             }
         }
 

@@ -31,6 +31,7 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "imageEntryInfo",
     "dragGhostInfo",
     "fitImageSize",
+    "imageMimeFromDragKey",
     "formatSize",
     "parsePinnedLimitError",
     "guardSize",
@@ -392,6 +393,16 @@ test("image drag includes raw bytes below threshold and skips above it", () => {
     const rejected = Logic.buildImageMimeData(huge, exportInfo, null, {});
     assert.equal(rejected.mimeData, null);
     assert.match(rejected.error, /50\.0 MiB/);
+});
+
+test("imageMimeFromDragKey understands image MIME and Chromium octet-stream file names", () => {
+    assert.equal(Logic.imageMimeFromDragKey("image/png"), "image/png");
+    assert.equal(Logic.imageMimeFromDragKey("image/jpeg;charset=binary"), "image/jpeg");
+    assert.equal(Logic.imageMimeFromDragKey('application/octet-stream;name="aafc85c3gy1ikgbtx9o24j20ow0ven5h.jpg"'), "image/jpeg");
+    assert.equal(Logic.imageMimeFromDragKey("application/octet-stream;name=photo.PNG"), "image/png");
+    assert.equal(Logic.imageMimeFromDragKey('application/octet-stream;name="report.pdf"'), "");
+    assert.equal(Logic.imageMimeFromDragKey("text/uri-list"), "");
+    assert.equal(Logic.imageMimeFromDragKey(""), "");
 });
 
 test("planDrop prioritizes uri-list, image, text, html and enforces limits", () => {

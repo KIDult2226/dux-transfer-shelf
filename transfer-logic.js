@@ -893,6 +893,40 @@ function buildImageMimeData(entry, exportInfo, fullEntry, opts) {
 
 // ── Drop-in planning ───────────────────────────────────────────────────────
 
+function imageMimeFromDragKey(key) {
+    var value = String(key || "").trim();
+    if (value.length === 0)
+        return "";
+    var lower = value.toLowerCase();
+    if (lower.indexOf("image/") === 0)
+        return lower.split(";")[0].trim();
+    // Chromium/Thorium on Wayland advertises an image dragged from a web
+    // page as application/octet-stream;name="<original>.jpg" with raw bytes.
+    if (lower.indexOf("application/octet-stream") !== 0)
+        return "";
+    var match = /;\s*name\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(value);
+    var name = match ? String(match[1] || match[2] || "").trim() : "";
+    var dot = name.lastIndexOf(".");
+    if (dot < 0)
+        return "";
+    var ext = name.slice(dot + 1).toLowerCase();
+    var map = {
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "gif": "image/gif",
+        "webp": "image/webp",
+        "bmp": "image/bmp",
+        "svg": "image/svg+xml",
+        "avif": "image/avif",
+        "heic": "image/heic",
+        "heif": "image/heif",
+        "tif": "image/tiff",
+        "tiff": "image/tiff"
+    };
+    return map[ext] || "";
+}
+
 function planDrop(input, opts) {
     input = input || {};
     opts = opts || {};

@@ -1178,19 +1178,26 @@ PanelWindow {
             html = "";
         }
 
+        let imageKey = "";
         let imageMime = "";
-        for (let i = 0; i < keys.length; i++) {
-            if (/^image\//i.test(String(keys[i]))) {
-                imageMime = String(keys[i]);
-                break;
-            }
-        }
         let imageBuffer = null;
-        if (imageMime.length > 0) {
+        for (let i = 0; i < keys.length; i++) {
+            const key = String(keys[i]);
+            const mimeFor = Logic.imageMimeFromDragKey(key);
+            if (!mimeFor)
+                continue;
             try {
-                imageBuffer = drop.getDataAsArrayBuffer(imageMime);
+                const buffer = drop.getDataAsArrayBuffer(key);
+                const length = buffer ? Logic.byteLengthOf(buffer) : 0;
+                console.warn("[transferShelf] drop image candidate key=" + key + " mime=" + mimeFor + " len=" + length);
+                if (length > 0) {
+                    imageKey = key;
+                    imageMime = mimeFor;
+                    imageBuffer = buffer;
+                    break;
+                }
             } catch (error) {
-                imageBuffer = null;
+                console.warn("[transferShelf] drop image read failed key=" + key + " error=" + String(error));
             }
         }
 
@@ -1207,7 +1214,7 @@ PanelWindow {
         console.warn("[transferShelf] handleDrop keys=" + JSON.stringify(keys)
             + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml
             + " uriLen=" + uriList.length + " textLen=" + text.length + " htmlLen=" + html.length
-            + " imgMime=" + imageMime + " imgLen=" + (imageBuffer ? Logic.byteLengthOf(imageBuffer) : 0)
+            + " imgKey=" + imageKey + " imgMime=" + imageMime + " imgLen=" + (imageBuffer ? Logic.byteLengthOf(imageBuffer) : 0)
             + " plan=" + JSON.stringify(plan));
         if (!plan.ok) {
             if (plan.error)

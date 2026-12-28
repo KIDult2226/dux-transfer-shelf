@@ -615,6 +615,7 @@ PanelWindow {
     }
 
     function showError(message) {
+        console.log("[transferShelf] ERROR " + message);
         shelf.errorMessage = String(message || I18n.trFor("transferShelf", "Something went wrong"));
         shelf.noticeText = "";
         errorTimer.restart();
@@ -1201,6 +1202,11 @@ PanelWindow {
         }, {
             "maxEntryBytes": shelf.maxEntryBytes
         });
+        console.log("[transferShelf] handleDrop keys=" + JSON.stringify(keys)
+            + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml
+            + " uriLen=" + uriList.length + " textLen=" + text.length + " htmlLen=" + html.length
+            + " imgMime=" + imageMime + " imgLen=" + (imageBuffer ? Logic.byteLengthOf(imageBuffer) : 0)
+            + " plan=" + JSON.stringify(plan));
         if (!plan.ok) {
             if (plan.error)
                 shelf.showError(plan.error);
@@ -1617,6 +1623,7 @@ PanelWindow {
         enabled: width > 0 && height > 0
 
         onEntered: drag => {
+            console.log("[transferShelf] peek enter keys=" + JSON.stringify(drag.keys || []) + " actions=" + drag.supportedActions);
             drag.accept(Qt.CopyAction);
             shelf.expandPeekForDrag();
         }
@@ -1630,6 +1637,7 @@ PanelWindow {
                 shelf.schedulePeekCollapse();
         }
         onDropped: drop => {
+            console.log("[transferShelf] peek dropped keys=" + JSON.stringify(drop.keys || []) + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml);
             drop.accept(Qt.CopyAction);
             shelf.peekExpandedByDrag = false;
             if (shelf.daemon && !shelf.panelOpen)
@@ -1725,6 +1733,7 @@ PanelWindow {
             enabled: shelf.panelExpanded && !shelf.previewMode
 
             onEntered: drag => {
+                console.log("[transferShelf] card enter keys=" + JSON.stringify(drag.keys || []) + " actions=" + drag.supportedActions);
                 drag.accept(Qt.CopyAction);
                 shelf.dropHover = true;
             }
@@ -1734,6 +1743,7 @@ PanelWindow {
                     shelf.schedulePeekCollapse();
             }
             onDropped: drop => {
+                console.log("[transferShelf] card dropped keys=" + JSON.stringify(drop.keys || []) + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml);
                 shelf.dropHover = false;
                 shelf.peekExpandedByDrag = false;
                 drop.accept(Qt.CopyAction);

@@ -1655,6 +1655,21 @@ PanelWindow {
 
         onEntered: drag => {
             console.warn("[transferShelf] peek enter keys=" + JSON.stringify(drag.keys || []) + " actions=" + drag.supportedActions);
+            let enterText = "";
+            try { enterText = drag.getDataAsString("text/plain") || ""; } catch (error) { console.warn("[transferShelf] peek enter text error=" + String(error)); }
+            console.warn("[transferShelf] peek enter textLen=" + enterText.length + " sample=" + JSON.stringify(enterText.slice(0, 80)));
+            const enterKeys = drag.keys || [];
+            for (let i = 0; i < enterKeys.length; i++) {
+                const key = String(enterKeys[i]);
+                const mimeFor = Logic.imageMimeFromDragKey(key);
+                if (!mimeFor)
+                    continue;
+                let buf = null;
+                try { buf = drag.getDataAsArrayBuffer(key); } catch (error) { console.warn("[transferShelf] peek enter image error=" + String(error)); }
+                let rawLen = -1;
+                try { rawLen = buf && buf.byteLength !== undefined ? Number(buf.byteLength) : -1; } catch (error) { rawLen = -2; }
+                console.warn("[transferShelf] peek enter image key=" + key + " mime=" + mimeFor + " rawLen=" + rawLen);
+            }
             drag.accept(Qt.CopyAction);
             shelf.expandPeekForDrag();
         }

@@ -615,7 +615,6 @@ PanelWindow {
     }
 
     function showError(message) {
-        console.warn("[transferShelf] ERROR " + message);
         shelf.errorMessage = String(message || I18n.trFor("transferShelf", "Something went wrong"));
         shelf.noticeText = "";
         errorTimer.restart();
@@ -1131,6 +1130,27 @@ PanelWindow {
         }, 120000);
     }
 
+    // Qt's Wayland clipboard caches each MIME payload in QWaylandMimeData on
+    // first read. Chromium tears down the drag source as soon as the drop is
+    // acknowledged, racing Qt's drop-time read; read (and thereby cache) the
+    // offered payloads while the drag is still hovering over the shelf.
+    function prefetchDragData(drag) {
+        if (!drag)
+            return;
+        const keys = drag.keys || [];
+        const textKeys = ["text/uri-list", "text/plain;charset=utf-8", "text/plain", "text/html"];
+        for (let i = 0; i < keys.length; i++) {
+            const key = String(keys[i]);
+            try {
+                if (Logic.imageMimeFromDragKey(key))
+                    drag.getDataAsArrayBuffer(key);
+                else if (textKeys.indexOf(key) !== -1)
+                    drag.getDataAsString(key);
+            } catch (error) {
+            }
+        }
+    }
+
     function handleDrop(drop, pinned) {
         if (!drop)
             return;
@@ -1140,8 +1160,6 @@ PanelWindow {
         }
 
         const keys = drop.keys || [];
-        console.warn("[transferShelf] handleDrop begin keys=" + JSON.stringify(keys)
-            + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml);
         let uriList = "";
         try {
             if (drop.hasUrls && drop.urls && drop.urls.length > 0) {
@@ -1150,15 +1168,9 @@ PanelWindow {
                     urls.push(String(drop.urls[i]));
                 uriList = urls.filter(url => url.length > 0).join("\r\n") + "\r\n";
             }
-        } catch (error) {
-            console.warn("[transferShelf] drop urls error=" + String(error));
-            uriList = "";
-        }
-        try {
             if (!uriList && keys.indexOf("text/uri-list") !== -1)
                 uriList = drop.getDataAsString("text/uri-list") || "";
         } catch (error) {
-            console.warn("[transferShelf] drop uri-list getData error=" + String(error));
             uriList = "";
         }
 
@@ -1184,7 +1196,6 @@ PanelWindow {
             html = "";
         }
 
-        let imageKey = "";
         let imageMime = "";
         let imageBuffer = null;
         for (let i = 0; i < keys.length; i++) {
@@ -1192,34 +1203,15 @@ PanelWindow {
             const mimeFor = Logic.imageMimeFromDragKey(key);
             if (!mimeFor)
                 continue;
-            let buffer = null;
             try {
-                buffer = drop.getDataAsArrayBuffer(key);
-            } catch (error) {
-                console.warn("[transferShelf] drop getDataAsArrayBuffer failed key=" + key + " error=" + String(error));
-                continue;
-            }
-            var tag = "";
-            var ctor = "";
-            var rawLen = -1;
-            try {
-                tag = Object.prototype.toString.call(buffer);
-                ctor = buffer && buffer.constructor ? String(buffer.constructor.name) : "";
-                rawLen = buffer && buffer.byteLength !== undefined ? Number(buffer.byteLength) : -1;
-            } catch (error) {
-                console.warn("[transferShelf] drop buffer inspect failed error=" + String(error));
-            }
-            try {
+                const buffer = drop.getDataAsArrayBuffer(key);
                 const length = buffer ? Logic.byteLengthOf(buffer) : 0;
-                console.warn("[transferShelf] drop image candidate key=" + key + " mime=" + mimeFor + " tag=" + tag + " ctor=" + ctor + " rawLen=" + rawLen + " len=" + length);
                 if (length > 0) {
-                    imageKey = key;
                     imageMime = mimeFor;
                     imageBuffer = buffer;
                     break;
                 }
             } catch (error) {
-                console.warn("[transferShelf] drop image byteLength failed key=" + key + " tag=" + tag + " ctor=" + ctor + " rawLen=" + rawLen + " error=" + String(error));
             }
         }
 
@@ -1233,11 +1225,6 @@ PanelWindow {
         }, {
             "maxEntryBytes": shelf.maxEntryBytes
         });
-        console.warn("[transferShelf] handleDrop keys=" + JSON.stringify(keys)
-            + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml
-            + " uriLen=" + uriList.length + " textLen=" + text.length + " htmlLen=" + html.length
-            + " imgKey=" + imageKey + " imgMime=" + imageMime + " imgLen=" + (imageBuffer ? Logic.byteLengthOf(imageBuffer) : 0)
-            + " plan=" + JSON.stringify(plan));
         if (!plan.ok) {
             if (plan.error)
                 shelf.showError(plan.error);
@@ -1624,6 +1611,7 @@ PanelWindow {
 
             onEntered: drag => {
                 drag.accept(Qt.CopyAction);
+                shelf.prefetchDragData(drag);
                 shelf.handleDropHover = true;
                 if (!shelf.panelOpen || shelf.collapsed)
                     springOpenTimer.restart();
@@ -1654,23 +1642,8 @@ PanelWindow {
         enabled: width > 0 && height > 0
 
         onEntered: drag => {
-            console.warn("[transferShelf] peek enter keys=" + JSON.stringify(drag.keys || []) + " actions=" + drag.supportedActions);
-            let enterText = "";
-            try { enterText = drag.getDataAsString("text/plain") || ""; } catch (error) { console.warn("[transferShelf] peek enter text error=" + String(error)); }
-            console.warn("[transferShelf] peek enter textLen=" + enterText.length + " sample=" + JSON.stringify(enterText.slice(0, 80)));
-            const enterKeys = drag.keys || [];
-            for (let i = 0; i < enterKeys.length; i++) {
-                const key = String(enterKeys[i]);
-                const mimeFor = Logic.imageMimeFromDragKey(key);
-                if (!mimeFor)
-                    continue;
-                let buf = null;
-                try { buf = drag.getDataAsArrayBuffer(key); } catch (error) { console.warn("[transferShelf] peek enter image error=" + String(error)); }
-                let rawLen = -1;
-                try { rawLen = buf && buf.byteLength !== undefined ? Number(buf.byteLength) : -1; } catch (error) { rawLen = -2; }
-                console.warn("[transferShelf] peek enter image key=" + key + " mime=" + mimeFor + " rawLen=" + rawLen);
-            }
             drag.accept(Qt.CopyAction);
+            shelf.prefetchDragData(drag);
             shelf.expandPeekForDrag();
         }
         onPositionChanged: drag => {
@@ -1683,7 +1656,6 @@ PanelWindow {
                 shelf.schedulePeekCollapse();
         }
         onDropped: drop => {
-            console.warn("[transferShelf] peek dropped keys=" + JSON.stringify(drop.keys || []) + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml);
             drop.accept(Qt.CopyAction);
             shelf.peekExpandedByDrag = false;
             if (shelf.daemon && !shelf.panelOpen)
@@ -1779,8 +1751,8 @@ PanelWindow {
             enabled: shelf.panelExpanded && !shelf.previewMode
 
             onEntered: drag => {
-                console.warn("[transferShelf] card enter keys=" + JSON.stringify(drag.keys || []) + " actions=" + drag.supportedActions);
                 drag.accept(Qt.CopyAction);
+                shelf.prefetchDragData(drag);
                 shelf.dropHover = true;
             }
             onExited: {
@@ -1789,7 +1761,6 @@ PanelWindow {
                     shelf.schedulePeekCollapse();
             }
             onDropped: drop => {
-                console.warn("[transferShelf] card dropped keys=" + JSON.stringify(drop.keys || []) + " hasUrls=" + drop.hasUrls + " hasText=" + drop.hasText + " hasHtml=" + drop.hasHtml);
                 shelf.dropHover = false;
                 shelf.peekExpandedByDrag = false;
                 drop.accept(Qt.CopyAction);
@@ -2015,6 +1986,7 @@ PanelWindow {
 
                         onEntered: drag => {
                             drag.accept(Qt.CopyAction);
+                            shelf.prefetchDragData(drag);
                             shelf.pinnedDropHover = true;
                         }
                         onExited: {

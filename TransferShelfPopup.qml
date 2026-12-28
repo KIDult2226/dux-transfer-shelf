@@ -597,6 +597,27 @@ FocusScope {
         }, 120000);
     }
 
+    // Qt's Wayland clipboard caches each MIME payload in QWaylandMimeData on
+    // first read. Chromium tears down the drag source as soon as the drop is
+    // acknowledged, racing Qt's drop-time read; read (and thereby cache) the
+    // offered payloads while the drag is still hovering over the popup.
+    function prefetchDragData(drag) {
+        if (!drag)
+            return;
+        const keys = drag.keys || [];
+        const textKeys = ["text/uri-list", "text/plain;charset=utf-8", "text/plain", "text/html"];
+        for (let i = 0; i < keys.length; i++) {
+            const key = String(keys[i]);
+            try {
+                if (Logic.imageMimeFromDragKey(key))
+                    drag.getDataAsArrayBuffer(key);
+                else if (textKeys.indexOf(key) !== -1)
+                    drag.getDataAsString(key);
+            } catch (error) {
+            }
+        }
+    }
+
     function handleDrop(drop, pinned) {
         if (!drop)
             return;
@@ -657,7 +678,6 @@ FocusScope {
                     break;
                 }
             } catch (error) {
-                console.warn("[transferShelf] popup drop image read failed key=" + key + " error=" + String(error));
             }
         }
 
@@ -837,6 +857,7 @@ FocusScope {
 
         onEntered: drag => {
             drag.accept(Qt.CopyAction);
+            root.prefetchDragData(drag);
             root.dropHover = true;
         }
         onExited: root.dropHover = false
@@ -986,6 +1007,7 @@ FocusScope {
 
                     onEntered: drag => {
                         drag.accept(Qt.CopyAction);
+                        root.prefetchDragData(drag);
                         root.pinnedDropHover = true;
                     }
                     onExited: root.pinnedDropHover = false

@@ -128,6 +128,20 @@ function edgeHandleY(screenH, handleH, verticalPercent) {
 	return Math.round(maxY * pct / 100);
 }
 
+// Effective edge-handle fill opacity (0..1). When the fullscreen-opaque
+// option is enabled and a fullscreen window is present on the screen, the
+// handle is drawn fully opaque so it stays readable over fullscreen content;
+// otherwise the user's configured opacity applies.
+function edgeHandleEffectiveOpacity(configuredOpacity, fullscreenOpaque, fullscreenPresent) {
+	var base = Number(configuredOpacity);
+	if (!Number.isFinite(base))
+		base = 0.85;
+	base = Math.max(0.15, Math.min(1, base));
+	if (fullscreenOpaque === true && fullscreenPresent === true)
+		return 1;
+	return base;
+}
+
 // Swipe distance needed to summon/expand the shelf from its edge handle.
 function edgeHandleSwipeThreshold(cardWidth) {
     var width = Number(cardWidth);

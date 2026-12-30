@@ -347,6 +347,14 @@ PluginSettings {
         unit: " %"
     }
 
+    ToggleSetting {
+        id: edgeFullscreenOpaqueToggle
+        settingKey: "edgeHandleFullscreenOpaque"
+        label: I18n.trFor("transferShelf", "Fully opaque handle in fullscreen")
+        description: I18n.trFor("transferShelf", "When a fullscreen window is present on the screen, animate the edge handle to 100% opacity so it stays easy to find; leaving fullscreen smoothly restores the opacity set above.")
+        defaultValue: true
+    }
+
     // ── Shelf geometry ──────────────────────────────────────────────────────
     SliderSetting {
         id: widthSlider

@@ -66,6 +66,8 @@ layer-rule {
 }
 ```
 
+The screen-edge handle is drawn on the same layer surface (`dms-transferShelf-panel`, overlay layer, `ExclusionMode.Ignore`, `keyboardFocus: None` in normal use); it does not create a separate layer/namespace, so any niri edge-hot-zone exception or blur rule matches this namespace and its input region (only the handle/card rectangles are masked).
+
 If your niri config uses the older `layer-rule` syntax or a compositor without `ext-background-effect-v1`, blur simply stays off; the sidebar remains usable.
 
 ## IPC
@@ -123,6 +125,7 @@ Stored in plugin settings (`PluginService` / `settings.json`):
 - **Image max height** (default 180 px, 60–400 px) — caps image card preview height while preserving the true aspect ratio; filename and metadata sit below the image
 - **Edge handle color** (default: follow live theme/matugen `Theme.primary`; turn off **Follow theme color** to use a fixed color)
 - **Edge handle opacity** (default 85%)
+- **Fully opaque handle in fullscreen** (default on) — while a fullscreen window is present on the screen, the edge handle animates to 100% opacity, then eases back to the **Edge handle opacity** setting when fullscreen ends (instant when reduce-motion is on)
 
 ## Data layer / API used
 

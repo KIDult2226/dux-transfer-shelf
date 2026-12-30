@@ -274,5 +274,11 @@
   },
   "0% is the top edge, 50% the center, 100% the bottom edge. Moves the closed handle independently of the shelf card.": {
     "0% is the top edge, 50% the center, 100% the bottom edge. Moves the closed handle independently of the shelf card.": "0% 为屏幕顶部,50% 居中,100% 为屏幕底部;关闭状态下呼出柄可独立于中转站卡片调整高度位置。"
+  },
+  "Fully opaque handle in fullscreen": {
+    "Fully opaque handle in fullscreen": "全屏时呼出柄完全不透明"
+  },
+  "When a fullscreen window is present on the screen, animate the edge handle to 100% opacity so it stays easy to find; leaving fullscreen smoothly restores the opacity set above.": {
+    "When a fullscreen window is present on the screen, animate the edge handle to 100% opacity so it stays easy to find; leaving fullscreen smoothly restores the opacity set above.": "当屏幕存在全屏窗口时，呼出柄平滑变为 100% 不透明以便识别；退出全屏后平滑恢复为用户设置的透明度。"
   }
 }

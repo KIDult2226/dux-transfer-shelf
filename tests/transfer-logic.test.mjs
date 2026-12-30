@@ -20,6 +20,7 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "edgeHandleOnLeft",
     "edgeHandleY",
     "edgeHandleSwipeThreshold",
+    "edgeHandleEffectiveOpacity",
     "shelfHideShift",
     "shelfHideThreshold",
     "shelfHideProgress",
@@ -695,6 +696,38 @@ test("edge handle vertical position covers the top-to-bottom travel range", () =
     assert.equal(Logic.edgeHandleY(800, 112, -20), 0);
     assert.equal(Logic.edgeHandleY(100, 112, 50), 0);
     assert.equal(Logic.edgeHandleY(800, 112, NaN), 344);
+});
+
+test("edge handle becomes fully opaque in fullscreen only when the option is on", () => {
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true), 1);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.15, true, true), 1);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, false, true), 0.85);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, false), 0.85);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.6, false, false), 0.6);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.05, false, false), 0.15);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(1.5, false, false), 1);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(NaN, false, false), 0.85);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, "true", true), 0.85);
+});
+
+test("fullscreen handle opacity setting is wired in Settings and Panel with smooth motion", () => {
+    const settings = fs.readFileSync(path.join(repoRoot, "TransferShelfSettings.qml"), "utf8");
+    const panel = fs.readFileSync(path.join(repoRoot, "TransferShelfPanel.qml"), "utf8");
+    assert.match(settings, /settingKey: "edgeHandleFullscreenOpaque"/);
+    assert.match(settings, /ToggleSetting[\s\S]*edgeHandleFullscreenOpaque/);
+    assert.match(panel, /load\("edgeHandleFullscreenOpaque", true\)/);
+    assert.match(panel, /CompositorService\.fullscreenToplevelOnScreen/);
+    assert.match(panel, /CompositorService\.visibleNiriFullscreenToplevelOnScreen/);
+    assert.match(panel, /Behavior on handleRenderedOpacity[\s\S]*enabled: !Theme\.reduceMotion[\s\S]*NumberAnimation/);
+    assert.match(panel, /Theme\.withAlpha\(shelf\.handleColor, shelf\.handleRenderedOpacity\)/);
+});
+
+test("edge handle shares the overlay layer surface namespace and attributes", () => {
+    const panel = fs.readFileSync(path.join(repoRoot, "TransferShelfPanel.qml"), "utf8");
+    assert.match(panel, /WlrLayershell\.layer: WlrLayer\.Overlay/);
+    assert.match(panel, /WlrLayershell\.namespace: "dms-transferShelf-panel"/);
+    assert.match(panel, /exclusionMode: ExclusionMode\.Ignore/);
+    assert.match(panel, /WlrLayershell\.keyboardFocus: .*WlrKeyboardFocus\.None/);
 });
 
 test("shelf hide swipe mirrors reveal travel and tolerates lift jitter", () => {

@@ -45,6 +45,7 @@ PanelWindow {
     property bool settingEdgeHandleColorCustom: false
     property color settingEdgeHandleColor: Theme.primary
     property real settingEdgeHandleOpacity: 0.85
+    property bool settingEdgeHandleFullscreenOpaque: true
     property bool copyOnly: false
     property int longPressMs: Logic.DEFAULT_LONG_PRESS_MS
     property int dragImageMaxMiB: 16
@@ -101,6 +102,23 @@ PanelWindow {
     readonly property real handleWidth: Math.max(12, Math.min(64, shelf.settingEdgeHandleWidth))
     readonly property real handleHeight: Math.max(48, Math.min(320, shelf.settingEdgeHandleHeight))
     readonly property real handleOpacityValue: Math.max(0.15, Math.min(1, shelf.settingEdgeHandleOpacity))
+    // Fullscreen window on this output: niri-managed fullscreen toplevel or any
+    // compositor's active fullscreen toplevel. Bindings track live changes.
+    readonly property bool fullscreenWindowPresent: {
+        if (typeof CompositorService === "undefined" || !CompositorService)
+            return false;
+        const targetScreen = shelf.screen || shelf.modelData;
+        if (typeof CompositorService.fullscreenToplevelOnScreen === "function"
+                && CompositorService.fullscreenToplevelOnScreen(targetScreen) === true)
+            return true;
+        if (typeof CompositorService.visibleNiriFullscreenToplevelOnScreen === "function"
+                && CompositorService.visibleNiriFullscreenToplevelOnScreen(targetScreen) === true)
+            return true;
+        return false;
+    }
+    readonly property real handleTargetOpacity: Logic.edgeHandleEffectiveOpacity(
+        shelf.handleOpacityValue, shelf.settingEdgeHandleFullscreenOpaque, shelf.fullscreenWindowPresent)
+    property real handleRenderedOpacity: shelf.handleTargetOpacity
     readonly property color handleColor: (shelf.settingEdgeHandleFollowTheme || !shelf.settingEdgeHandleColorCustom)
         ? Theme.primary
         : shelf.settingEdgeHandleColor
@@ -136,6 +154,10 @@ PanelWindow {
     Behavior on handleReveal {
         enabled: !Theme.reduceMotion
         NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+    }
+    Behavior on handleRenderedOpacity {
+        enabled: !Theme.reduceMotion
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
     Behavior on handleSlide {
         enabled: !Theme.reduceMotion
@@ -290,6 +312,7 @@ PanelWindow {
         shelf.settingEdgeHandleVertical = Math.round(Math.max(0, Math.min(100, Number.isFinite(handleVertical) ? handleVertical : 50)));
         const edgeOpacity = Number(load("edgeHandleOpacity", 85));
         shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
+        shelf.settingEdgeHandleFullscreenOpaque = load("edgeHandleFullscreenOpaque", true) === true;
         shelf.settingEdgeHandleFollowTheme = load("edgeHandleFollowTheme", true) === true;
         const edgeColor = load("edgeHandleColor", "");
         const hasEdgeColor = typeof edgeColor === "string" && edgeColor.length > 0;
@@ -1480,10 +1503,10 @@ PanelWindow {
         width: shelf.handleWidth
         height: shelf.handleHeight
         radius: Theme.cornerRadiusL
-        color: Theme.withAlpha(shelf.handleColor, shelf.handleOpacityValue)
+        color: Theme.withAlpha(shelf.handleColor, shelf.handleRenderedOpacity)
         opacity: shelf.handleReveal * (shelf.handleDragging ? Math.max(0, 1 - 1.35 * shelf.handleSwipeProgress) : 1)
         border.width: shelf.handleDragging || shelf.handleDropHover || handleHover.hovered ? 2 : 1
-        border.color: Theme.withAlpha(shelf.handleColor, Math.min(1, shelf.handleOpacityValue + 0.18))
+        border.color: Theme.withAlpha(shelf.handleColor, Math.min(1, shelf.handleRenderedOpacity + 0.18))
         scale: shelf.handleDragging
             ? 1.08 - 0.25 * shelf.handleSwipeProgress
             : (shelf.handleDropHover ? 1.1 : (handleHover.hovered ? 1.04 : 1.0))

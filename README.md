@@ -125,7 +125,8 @@ Stored in plugin settings (`PluginService` / `settings.json`):
 - **Image max height** (default 180 px, 60–400 px) — caps image card preview height while preserving the true aspect ratio; filename and metadata sit below the image
 - **Edge handle color** (default: follow live theme/matugen `Theme.primary`; turn off **Follow theme color** to use a fixed color)
 - **Edge handle opacity** (default 85%)
-- **Fully opaque handle in fullscreen** (default on) — while a fullscreen window is present on the screen, the edge handle animates to 100% opacity, then eases back to the **Edge handle opacity** setting when fullscreen ends (instant when reduce-motion is on)
+- **Transparent handle in fullscreen** (default on) — while a fullscreen window is active on the screen, the edge handle smoothly fades to 100% transparency (0 opacity) so it does not obstruct content, briefly previews during the confirmation window, restores full opacity on drop hover, and eases back to the **Edge handle opacity** setting when fullscreen ends (instant when reduce-motion is on)
+- **Require double swipe in fullscreen** (default on) — while a fullscreen window is active, opening the shelf from the edge handle requires two inward swipes within 2 seconds (matching niri's fullscreen double-swipe overview gesture); the first swipe displays a gesture OSD notification (`Swipe right again to open Transfer Shelf` / `Swipe left again to open Transfer Shelf`, falling back to toast if unavailable), and single taps on the invisible handle are disabled
 
 ## Data layer / API used
 

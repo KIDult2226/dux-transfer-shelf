@@ -45,7 +45,8 @@ PanelWindow {
     property bool settingEdgeHandleColorCustom: false
     property color settingEdgeHandleColor: Theme.primary
     property real settingEdgeHandleOpacity: 0.85
-    property bool settingEdgeHandleFullscreenOpaque: true
+    property bool settingEdgeHandleFullscreenTransparent: true
+    property bool settingEdgeHandleFullscreenDoubleSwipe: true
     property bool copyOnly: false
     property int longPressMs: Logic.DEFAULT_LONG_PRESS_MS
     property int dragImageMaxMiB: 16
@@ -77,6 +78,8 @@ PanelWindow {
 
     property bool handleDragging: false
     property bool handleDropHover: false
+    property bool fullscreenSwipeArmed: false
+    property double fullscreenSwipeArmedAt: -1
     property real handleSlide: 0
     property real handleSwipeProgress: 0
     property real handleDragStartSceneX: 0
@@ -107,6 +110,9 @@ PanelWindow {
     readonly property bool fullscreenWindowPresent: {
         if (typeof CompositorService === "undefined" || !CompositorService)
             return false;
+        if (typeof CompositorService.overviewActiveOnScreen === "function"
+                && CompositorService.overviewActiveOnScreen(shelf.screenName) === true)
+            return false;
         const targetScreen = shelf.screen || shelf.modelData;
         if (typeof CompositorService.fullscreenToplevelOnScreen === "function"
                 && CompositorService.fullscreenToplevelOnScreen(targetScreen) === true)
@@ -116,12 +122,17 @@ PanelWindow {
             return true;
         return false;
     }
+    readonly property bool fullscreenActive: shelf.fullscreenWindowPresent && !shelf.previewMode
+    readonly property bool fullscreenDoubleSwipeRequired: shelf.fullscreenActive && shelf.settingEdgeHandleFullscreenDoubleSwipe
+    readonly property string handleFullscreenRevealMode: shelf.handleDropHover ? "full" : (shelf.fullscreenSwipeArmed ? "hint" : "none")
     readonly property real handleTargetOpacity: Logic.edgeHandleEffectiveOpacity(
-        shelf.handleOpacityValue, shelf.settingEdgeHandleFullscreenOpaque, shelf.fullscreenWindowPresent)
+        shelf.handleOpacityValue, shelf.settingEdgeHandleFullscreenTransparent, shelf.fullscreenActive, shelf.handleFullscreenRevealMode)
     property real handleRenderedOpacity: shelf.handleTargetOpacity
+    readonly property real handleVisibilityRatio: Math.max(0, Math.min(1, shelf.handleRenderedOpacity / Math.max(0.15, shelf.handleOpacityValue)))
     readonly property color handleColor: (shelf.settingEdgeHandleFollowTheme || !shelf.settingEdgeHandleColorCustom)
         ? Theme.primary
         : shelf.settingEdgeHandleColor
+    property color handleDisplayColor: shelf.handleColor
     readonly property color handleForeground: shelf.handleColor.hslLightness > 0.55 ? "#1b1b1f" : "#ffffff"
     readonly property real cardReveal: Math.max(shelf.panelReveal, shelf.handleSwipeProgress)
     readonly property real visualReveal: Math.max(shelf.cardReveal, shelf.peekReveal)
@@ -159,6 +170,10 @@ PanelWindow {
         enabled: !Theme.reduceMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
+    Behavior on handleDisplayColor {
+        enabled: !Theme.reduceMotion
+        ColorAnimation { duration: 160 }
+    }
     Behavior on handleSlide {
         enabled: !Theme.reduceMotion
         NumberAnimation { duration: shelf.handleDragging ? 70 : 190; easing.type: Easing.OutCubic }
@@ -173,6 +188,8 @@ PanelWindow {
     }
     onPanelExpandedChanged: {
         shelf.panelReveal = shelf.panelExpanded ? 1 : 0;
+        if (shelf.panelExpanded)
+            shelf.disarmFullscreenSwipeConfirm();
         if (shelf.panelExpanded && !shelf.hideDragging && !shelf.hideCommitting)
             shelf.resetHideState();
     }
@@ -196,8 +213,18 @@ PanelWindow {
     onSettingHeightChanged: shelf.updatePositionForGeometry()
     onHandleActiveChanged: {
         shelf.handleReveal = shelf.handleActive ? 1 : 0;
-        if (!shelf.handleActive)
+        if (!shelf.handleActive) {
             shelf.cancelHandleSwipe();
+            shelf.disarmFullscreenSwipeConfirm();
+        }
+    }
+    onFullscreenActiveChanged: {
+        if (!shelf.fullscreenActive)
+            shelf.disarmFullscreenSwipeConfirm();
+    }
+    onSettingEdgeHandleFullscreenDoubleSwipeChanged: {
+        if (!shelf.settingEdgeHandleFullscreenDoubleSwipe)
+            shelf.disarmFullscreenSwipeConfirm();
     }
     // Some compositors arm touchscreen edge gestures before layer-shell input.
     // The panel is an Overlay layer and registers its input region for the
@@ -312,7 +339,8 @@ PanelWindow {
         shelf.settingEdgeHandleVertical = Math.round(Math.max(0, Math.min(100, Number.isFinite(handleVertical) ? handleVertical : 50)));
         const edgeOpacity = Number(load("edgeHandleOpacity", 85));
         shelf.settingEdgeHandleOpacity = Math.max(0.15, Math.min(1, (Number.isFinite(edgeOpacity) ? edgeOpacity : 85) / 100));
-        shelf.settingEdgeHandleFullscreenOpaque = load("edgeHandleFullscreenOpaque", true) === true;
+        shelf.settingEdgeHandleFullscreenTransparent = load("edgeHandleFullscreenTransparent", true) === true;
+        shelf.settingEdgeHandleFullscreenDoubleSwipe = load("edgeHandleFullscreenDoubleSwipe", true) === true;
         shelf.settingEdgeHandleFollowTheme = load("edgeHandleFollowTheme", true) === true;
         const edgeColor = load("edgeHandleColor", "");
         const hasEdgeColor = typeof edgeColor === "string" && edgeColor.length > 0;
@@ -456,6 +484,13 @@ PanelWindow {
         interval: 260
         repeat: false
         onTriggered: shelf.handleSwipeProgress = 0
+    }
+
+    Timer {
+        id: fullscreenConfirmTimer
+        interval: Logic.FULLSCREEN_CONFIRM_WINDOW_MS
+        repeat: false
+        onTriggered: shelf.disarmFullscreenSwipeConfirm()
     }
 
     Timer {
@@ -610,6 +645,45 @@ PanelWindow {
         shelf.handleDragInward = 0;
         shelf.handleSwipeProgress = 0;
         swipeReleaseTimer.stop();
+    }
+
+    function disarmFullscreenSwipeConfirm() {
+        fullscreenConfirmTimer.stop();
+        shelf.fullscreenSwipeArmed = false;
+        shelf.fullscreenSwipeArmedAt = -1;
+    }
+
+    function resumeOrDisarmFullscreenSwipeConfirm() {
+        if (!shelf.fullscreenSwipeArmed)
+            return;
+        const remaining = Logic.edgeHandleConfirmRemainingMs(
+            shelf.fullscreenSwipeArmedAt, Date.now(), Logic.FULLSCREEN_CONFIRM_WINDOW_MS);
+        if (remaining > 0) {
+            fullscreenConfirmTimer.interval = Math.max(1, Math.round(remaining));
+            fullscreenConfirmTimer.restart();
+        } else {
+            shelf.disarmFullscreenSwipeConfirm();
+        }
+    }
+
+    function showFullscreenSwipeHint() {
+        const message = I18n.trFor("transferShelf", Logic.edgeHandleConfirmMessageKey(shelf.handleOnLeft));
+        const iconName = Logic.edgeHandleConfirmIcon(shelf.handleOnLeft);
+        if (typeof GestureOsdService !== "undefined" && GestureOsdService
+                && typeof GestureOsdService.show === "function") {
+            GestureOsdService.show(message, iconName, shelf.screenName);
+        } else if (typeof ToastService !== "undefined" && ToastService
+                && typeof ToastService.showInfo === "function") {
+            ToastService.showInfo(message);
+        }
+    }
+
+    function triggerFullscreenSwipeConfirm() {
+        shelf.fullscreenSwipeArmed = true;
+        shelf.fullscreenSwipeArmedAt = Date.now();
+        fullscreenConfirmTimer.interval = Logic.FULLSCREEN_CONFIRM_WINDOW_MS;
+        fullscreenConfirmTimer.restart();
+        shelf.showFullscreenSwipeHint();
     }
 
     function expandPeekForDrag() {
@@ -1380,6 +1454,7 @@ PanelWindow {
     }
 
     Component.onDestruction: {
+        shelf.disarmFullscreenSwipeConfirm();
         shelf.releaseSearchFocus();
         shelf.cancelDrag();
     }
@@ -1503,10 +1578,10 @@ PanelWindow {
         width: shelf.handleWidth
         height: shelf.handleHeight
         radius: Theme.cornerRadiusL
-        color: Theme.withAlpha(shelf.handleColor, shelf.handleRenderedOpacity)
+        color: Theme.withAlpha(shelf.handleDisplayColor, shelf.handleRenderedOpacity)
         opacity: shelf.handleReveal * (shelf.handleDragging ? Math.max(0, 1 - 1.35 * shelf.handleSwipeProgress) : 1)
         border.width: shelf.handleDragging || shelf.handleDropHover || handleHover.hovered ? 2 : 1
-        border.color: Theme.withAlpha(shelf.handleColor, Math.min(1, shelf.handleRenderedOpacity + 0.18))
+        border.color: Theme.withAlpha(shelf.handleDisplayColor, Math.min(1, shelf.handleRenderedOpacity + 0.18 * shelf.handleVisibilityRatio))
         scale: shelf.handleDragging
             ? 1.08 - 0.25 * shelf.handleSwipeProgress
             : (shelf.handleDropHover ? 1.1 : (handleHover.hovered ? 1.04 : 1.0))
@@ -1518,14 +1593,6 @@ PanelWindow {
             enabled: !Theme.reduceMotion
             NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
         }
-        Behavior on color {
-            enabled: !Theme.reduceMotion
-            ColorAnimation { duration: 160 }
-        }
-        Behavior on border.color {
-            enabled: !Theme.reduceMotion
-            ColorAnimation { duration: 160 }
-        }
 
         Rectangle {
             anchors.fill: parent
@@ -1534,7 +1601,7 @@ PanelWindow {
             color: "transparent"
             border.width: 1
             border.color: Theme.withAlpha(shelf.handleForeground, 0.16)
-            opacity: 0.9
+            opacity: 0.9 * shelf.handleVisibilityRatio
         }
 
         DIcon {
@@ -1557,6 +1624,7 @@ PanelWindow {
         }
 
         TapHandler {
+            enabled: !shelf.fullscreenDoubleSwipeRequired
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
             onTapped: shelf.openShelfFromHandle()
@@ -1567,10 +1635,24 @@ PanelWindow {
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchScreen | PointerDevice.TouchPad
             property bool interrupted: false
+            property bool dragRequiresConfirm: false
+            property bool dragArmedAtStart: false
+            property bool confirmTriggeredThisDrag: false
 
             onActiveChanged: {
                 if (active) {
                     interrupted = false;
+                    confirmTriggeredThisDrag = false;
+                    const action = Logic.edgeHandleSwipeAction(
+                        shelf.settingEdgeHandleFullscreenDoubleSwipe,
+                        shelf.fullscreenActive,
+                        shelf.fullscreenSwipeArmed ? shelf.fullscreenSwipeArmedAt : -1,
+                        Date.now(),
+                        Logic.FULLSCREEN_CONFIRM_WINDOW_MS);
+                    dragRequiresConfirm = (action === "confirm");
+                    dragArmedAtStart = shelf.fullscreenDoubleSwipeRequired && !dragRequiresConfirm;
+                    if (dragArmedAtStart)
+                        fullscreenConfirmTimer.stop();
                     shelf.alignShelfToPinnedHandleSide();
                     shelf.handleDragging = true;
                     shelf.handleDragStartSceneX = point.scenePosition.x;
@@ -1582,10 +1664,18 @@ PanelWindow {
                 }
                 if (!shelf.handleDragging)
                     return;
+                const wasRequiresConfirm = dragRequiresConfirm;
+                const wasArmedAtStart = dragArmedAtStart;
+                const wasConfirmTriggered = confirmTriggeredThisDrag;
+                dragRequiresConfirm = false;
+                dragArmedAtStart = false;
+                confirmTriggeredThisDrag = false;
                 shelf.handleDragging = false;
                 if (interrupted) {
                     interrupted = false;
                     shelf.cancelHandleSwipe();
+                    if (wasArmedAtStart)
+                        shelf.resumeOrDisarmFullscreenSwipeConfirm();
                     return;
                 }
                 const inward = shelf.handleDragInward;
@@ -1595,18 +1685,33 @@ PanelWindow {
                     || (inward >= shelf.handleSwipeThreshold * 0.6 && inwardVelocity >= 900);
                 shelf.handleSlide = 0;
                 shelf.handleDragInward = 0;
+                if (wasRequiresConfirm) {
+                    shelf.handleSwipeProgress = 0;
+                    if (!wasConfirmTriggered && accepted)
+                        shelf.triggerFullscreenSwipeConfirm();
+                    return;
+                }
                 if (accepted) {
+                    shelf.disarmFullscreenSwipeConfirm();
                     shelf.handleSwipeProgress = 1;
                     shelf.openShelfFromHandle();
                     swipeReleaseTimer.restart();
                 } else {
                     shelf.handleSwipeProgress = 0;
+                    if (wasArmedAtStart)
+                        shelf.resumeOrDisarmFullscreenSwipeConfirm();
                 }
             }
 
             onCanceled: {
+                const wasArmedAtStart = dragArmedAtStart;
                 interrupted = true;
+                dragRequiresConfirm = false;
+                dragArmedAtStart = false;
+                confirmTriggeredThisDrag = false;
                 shelf.cancelHandleSwipe();
+                if (wasArmedAtStart)
+                    shelf.resumeOrDisarmFullscreenSwipeConfirm();
             }
 
             onPointChanged: {
@@ -1620,6 +1725,15 @@ PanelWindow {
                 // drives the handle and shelf animation monotonically.
                 const peak = Math.max(shelf.handleDragInward, inward);
                 shelf.handleDragInward = peak;
+                if (dragRequiresConfirm) {
+                    shelf.handleSlide = 0;
+                    shelf.handleSwipeProgress = 0;
+                    if (!confirmTriggeredThisDrag && peak >= shelf.handleSwipeThreshold) {
+                        confirmTriggeredThisDrag = true;
+                        shelf.triggerFullscreenSwipeConfirm();
+                    }
+                    return;
+                }
                 shelf.handleSlide = Math.min(peak, shelf.handleFollowLimit);
                 shelf.handleSwipeProgress = Math.max(0, Math.min(1, peak / shelf.handleSwipeRevealDistance));
             }

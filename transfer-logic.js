@@ -7,6 +7,7 @@ var MAX_ENTRY_BYTES = 52428800; // DMS clipboard maxEntrySize (50 MiB)
 var DEFAULT_DRAG_IMAGE_MAX_BYTES = 16777216; // 16 MiB raw image drag threshold
 var DEFAULT_MAX_PINNED = 25;
 var DEFAULT_LONG_PRESS_MS = 250;
+var FULLSCREEN_CONFIRM_WINDOW_MS = 2000;
 var DEFAULT_WIDTH = 360;
 var DEFAULT_HEIGHT = 600;
 var DEFAULT_MARGIN = 16;
@@ -128,18 +129,66 @@ function edgeHandleY(screenH, handleH, verticalPercent) {
 	return Math.round(maxY * pct / 100);
 }
 
-// Effective edge-handle fill opacity (0..1). When the fullscreen-opaque
-// option is enabled and a fullscreen window is present on the screen, the
-// handle is drawn fully opaque so it stays readable over fullscreen content;
-// otherwise the user's configured opacity applies.
-function edgeHandleEffectiveOpacity(configuredOpacity, fullscreenOpaque, fullscreenPresent) {
+// Effective edge-handle fill opacity (0..1). When fullscreen-transparent is
+// enabled and a fullscreen window is active on the screen, the idle handle
+// fades to 0 (100% transparent); during the double-swipe confirmation window
+// ("hint") it fades to a subtle preview, and during drop hover ("full") it
+// restores the user's configured opacity.
+function edgeHandleEffectiveOpacity(configuredOpacity, fullscreenTransparent, fullscreenPresent, revealMode) {
 	var base = Number(configuredOpacity);
 	if (!Number.isFinite(base))
 		base = 0.85;
 	base = Math.max(0.15, Math.min(1, base));
-	if (fullscreenOpaque === true && fullscreenPresent === true)
-		return 1;
+	if (fullscreenTransparent === true && fullscreenPresent === true) {
+		if (revealMode === "full" || revealMode === true)
+			return base;
+		if (revealMode === "hint")
+			return Math.min(base, 0.55);
+		return 0;
+	}
 	return base;
+}
+
+// Remaining milliseconds in the fullscreen double-swipe confirmation window.
+// Returns 0 when unarmed, expired, or given invalid/backward timestamps.
+function edgeHandleConfirmRemainingMs(armedAtMs, nowMs, windowMs) {
+	var limit = Number(windowMs);
+	if (!Number.isFinite(limit) || limit <= 0)
+		limit = FULLSCREEN_CONFIRM_WINDOW_MS;
+	var armed = Number(armedAtMs);
+	var now = Number(nowMs);
+	if (!Number.isFinite(armed) || !Number.isFinite(now) || armed < 0 || now < armed)
+		return 0;
+	var elapsed = now - armed;
+	if (elapsed > limit)
+		return 0;
+	return limit - elapsed;
+}
+
+// Decide whether an inward edge-handle swipe opens the shelf immediately
+// ("open") or arms the confirmation window and shows the gesture hint
+// ("confirm"). Matches niri's 2000 ms inclusive boundary.
+function edgeHandleSwipeAction(fullscreenDoubleSwipe, fullscreenPresent, armedAtMs, nowMs, windowMs) {
+	if (fullscreenDoubleSwipe !== true || fullscreenPresent !== true)
+		return "open";
+	var limit = Number(windowMs);
+	if (!Number.isFinite(limit) || limit <= 0)
+		limit = FULLSCREEN_CONFIRM_WINDOW_MS;
+	var armed = Number(armedAtMs);
+	var now = Number(nowMs);
+	if (Number.isFinite(armed) && Number.isFinite(now) && armed >= 0 && now >= armed && (now - armed) <= limit)
+		return "open";
+	return "confirm";
+}
+
+function edgeHandleConfirmIcon(handleOnLeft) {
+	return handleOnLeft === true ? "swipe_right" : "swipe_left";
+}
+
+function edgeHandleConfirmMessageKey(handleOnLeft) {
+	return handleOnLeft === true
+		? "Swipe right again to open Transfer Shelf"
+		: "Swipe left again to open Transfer Shelf";
 }
 
 // Swipe distance needed to summon/expand the shelf from its edge handle.

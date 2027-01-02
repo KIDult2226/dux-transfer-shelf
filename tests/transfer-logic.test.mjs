@@ -19,8 +19,13 @@ const Logic = loadQmlJs("transfer-logic.js", [
     "edgeHandleX",
     "edgeHandleOnLeft",
     "edgeHandleY",
+    "FULLSCREEN_CONFIRM_WINDOW_MS",
     "edgeHandleSwipeThreshold",
     "edgeHandleEffectiveOpacity",
+    "edgeHandleConfirmRemainingMs",
+    "edgeHandleSwipeAction",
+    "edgeHandleConfirmIcon",
+    "edgeHandleConfirmMessageKey",
     "shelfHideShift",
     "shelfHideThreshold",
     "shelfHideProgress",
@@ -698,9 +703,14 @@ test("edge handle vertical position covers the top-to-bottom travel range", () =
     assert.equal(Logic.edgeHandleY(800, 112, NaN), 344);
 });
 
-test("edge handle becomes fully opaque in fullscreen only when the option is on", () => {
-    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true), 1);
-    assert.equal(Logic.edgeHandleEffectiveOpacity(0.15, true, true), 1);
+test("edge handle becomes fully transparent in fullscreen with hint/full reveal modes", () => {
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true), 0);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.15, true, true), 0);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true, "none"), 0);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true, "hint"), 0.55);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.35, true, true, "hint"), 0.35);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, true, "full"), 0.85);
+    assert.equal(Logic.edgeHandleEffectiveOpacity(0.6, true, true, true), 0.6);
     assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, false, true), 0.85);
     assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, true, false), 0.85);
     assert.equal(Logic.edgeHandleEffectiveOpacity(0.6, false, false), 0.6);
@@ -710,16 +720,76 @@ test("edge handle becomes fully opaque in fullscreen only when the option is on"
     assert.equal(Logic.edgeHandleEffectiveOpacity(0.85, "true", true), 0.85);
 });
 
-test("fullscreen handle opacity setting is wired in Settings and Panel with smooth motion", () => {
+test("edge handle fullscreen double-swipe state machine and gesture prompts", () => {
+    assert.equal(Logic.FULLSCREEN_CONFIRM_WINDOW_MS, 2000);
+
+    // Remaining confirmation window ms
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(-1, 1000, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 999, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 1000, 2000), 2000);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 2400, 2000), 600);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 3000, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 3001, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(NaN, 1000, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, NaN, 2000), 0);
+    assert.equal(Logic.edgeHandleConfirmRemainingMs(1000, 2500, 0), 500);
+
+    // Swipe decision
+    assert.equal(Logic.edgeHandleSwipeAction(true, false, -1, 1000, 2000), "open");
+    assert.equal(Logic.edgeHandleSwipeAction(false, true, -1, 1000, 2000), "open");
+    assert.equal(Logic.edgeHandleSwipeAction("true", true, -1, 1000, 2000), "open");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, -1, 1000, 2000), "confirm");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, 1000, 2500, 2000), "open");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, 1000, 3000, 2000), "open");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, 1000, 3001, 2000), "confirm");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, 1000, 999, 2000), "confirm");
+    assert.equal(Logic.edgeHandleSwipeAction(true, true, NaN, 1000, 2000), "confirm");
+
+    // Direction-matched icon & message key
+    assert.equal(Logic.edgeHandleConfirmIcon(true), "swipe_right");
+    assert.equal(Logic.edgeHandleConfirmIcon(false), "swipe_left");
+    assert.equal(Logic.edgeHandleConfirmMessageKey(true), "Swipe right again to open Transfer Shelf");
+    assert.equal(Logic.edgeHandleConfirmMessageKey(false), "Swipe left again to open Transfer Shelf");
+});
+
+test("fullscreen handle transparency and double-swipe are wired with translations", () => {
     const settings = fs.readFileSync(path.join(repoRoot, "TransferShelfSettings.qml"), "utf8");
     const panel = fs.readFileSync(path.join(repoRoot, "TransferShelfPanel.qml"), "utf8");
-    assert.match(settings, /settingKey: "edgeHandleFullscreenOpaque"/);
-    assert.match(settings, /ToggleSetting[\s\S]*edgeHandleFullscreenOpaque/);
-    assert.match(panel, /load\("edgeHandleFullscreenOpaque", true\)/);
+    const zh = JSON.parse(fs.readFileSync(path.join(repoRoot, "translations/zh_CN.json"), "utf8"));
+
+    assert.match(settings, /settingKey: "edgeHandleFullscreenTransparent"/);
+    assert.match(settings, /ToggleSetting[\s\S]*edgeHandleFullscreenTransparent/);
+    assert.match(settings, /settingKey: "edgeHandleFullscreenDoubleSwipe"/);
+    assert.match(settings, /ToggleSetting[\s\S]*edgeHandleFullscreenDoubleSwipe/);
+    assert.doesNotMatch(settings, /edgeHandleFullscreenOpaque/);
+
+    assert.match(panel, /load\("edgeHandleFullscreenTransparent", true\)/);
+    assert.match(panel, /load\("edgeHandleFullscreenDoubleSwipe", true\)/);
+    assert.doesNotMatch(panel, /edgeHandleFullscreenOpaque/);
+    assert.match(panel, /CompositorService\.overviewActiveOnScreen/);
     assert.match(panel, /CompositorService\.fullscreenToplevelOnScreen/);
     assert.match(panel, /CompositorService\.visibleNiriFullscreenToplevelOnScreen/);
     assert.match(panel, /Behavior on handleRenderedOpacity[\s\S]*enabled: !Theme\.reduceMotion[\s\S]*NumberAnimation/);
-    assert.match(panel, /Theme\.withAlpha\(shelf\.handleColor, shelf\.handleRenderedOpacity\)/);
+    assert.match(panel, /Behavior on handleDisplayColor[\s\S]*enabled: !Theme\.reduceMotion[\s\S]*ColorAnimation/);
+    assert.match(panel, /Theme\.withAlpha\(shelf\.handleDisplayColor, shelf\.handleRenderedOpacity\)/);
+    assert.match(panel, /0\.18 \* shelf\.handleVisibilityRatio/);
+    assert.match(panel, /opacity: 0\.9 \* shelf\.handleVisibilityRatio/);
+    assert.match(panel, /TapHandler\s*\{\s*enabled: !shelf\.fullscreenDoubleSwipeRequired/);
+    assert.match(panel, /GestureOsdService\.show\(message, iconName, shelf\.screenName\)/);
+    assert.match(panel, /ToastService\.showInfo\(message\)/);
+    assert.match(panel, /resumeOrDisarmFullscreenSwipeConfirm/);
+
+    for (const key of [
+        "Transparent handle in fullscreen",
+        "When a fullscreen window is present on the screen, smoothly fade the edge handle to 100% transparency so it does not obstruct fullscreen content; leaving fullscreen restores the opacity set above.",
+        "Require double swipe in fullscreen",
+        "While a fullscreen window is active, require two inward swipes within 2 seconds to open the shelf from the edge handle, showing a gesture notification after the first swipe to prevent accidental triggers.",
+        "Swipe right again to open Transfer Shelf",
+        "Swipe left again to open Transfer Shelf"
+    ]) {
+        assert.ok(zh[key] && typeof zh[key][key] === "string" && zh[key][key].length > 0, `missing zh_CN translation for: ${key}`);
+    }
+    assert.equal(zh["Fully opaque handle in fullscreen"], undefined);
 });
 
 test("edge handle shares the overlay layer surface namespace and attributes", () => {

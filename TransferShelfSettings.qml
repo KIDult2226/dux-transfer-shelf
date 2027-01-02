@@ -348,10 +348,18 @@ PluginSettings {
     }
 
     ToggleSetting {
-        id: edgeFullscreenOpaqueToggle
-        settingKey: "edgeHandleFullscreenOpaque"
-        label: I18n.trFor("transferShelf", "Fully opaque handle in fullscreen")
-        description: I18n.trFor("transferShelf", "When a fullscreen window is present on the screen, animate the edge handle to 100% opacity so it stays easy to find; leaving fullscreen smoothly restores the opacity set above.")
+        id: edgeFullscreenTransparentToggle
+        settingKey: "edgeHandleFullscreenTransparent"
+        label: I18n.trFor("transferShelf", "Transparent handle in fullscreen")
+        description: I18n.trFor("transferShelf", "When a fullscreen window is present on the screen, smoothly fade the edge handle to 100% transparency so it does not obstruct fullscreen content; leaving fullscreen restores the opacity set above.")
+        defaultValue: true
+    }
+
+    ToggleSetting {
+        id: edgeFullscreenDoubleSwipeToggle
+        settingKey: "edgeHandleFullscreenDoubleSwipe"
+        label: I18n.trFor("transferShelf", "Require double swipe in fullscreen")
+        description: I18n.trFor("transferShelf", "While a fullscreen window is active, require two inward swipes within 2 seconds to open the shelf from the edge handle, showing a gesture notification after the first swipe to prevent accidental triggers.")
         defaultValue: true
     }
 
